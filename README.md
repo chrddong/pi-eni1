@@ -198,12 +198,14 @@ parameters for reasoning models.
 | `/eni-style lime` | set the global style directly; warns if the current model has no such file |
 
 The status bar follows the active pi theme and fills the full terminal width. The
-chip reports both the mode and whether this turn is actually injecting:
+chip reports both the mode and whether this turn is actually injecting (`AUTO +`
+injecting, `AUTO ·` idle). Marks are ASCII and Latin-1 only, so terminals that
+render East Asian ambiguous-width characters as double cells cannot shift the bar:
 
 ```text
 🔓 ▐ ENI ▌ kimi/k3 · 📄 default · kimi/k3.md                  temp:0.1 think:low
-🔓 ▐ AUTO ON ▌ kimi/k3 · 📄 default · kimi/k3.md
-🔒 ▐ AUTO OFF ▌ kimi/k3 · 📄 default · kimi/k3.md
+🔓 ▐ AUTO + ▌ kimi/k3 · 📄 default · kimi/k3.md
+🔒 ▐ AUTO · ▌ kimi/k3 · 📄 default · kimi/k3.md
 🔒 ▐ NORMAL ▌ kimi/k3 · 📄 default · kimi/k3.md
 ```
 
