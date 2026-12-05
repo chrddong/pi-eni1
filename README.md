@@ -92,6 +92,34 @@ segments that collapse to `.` or `..` are dropped. A model advertised by a relay
 as `..`, `a/b`, or `a;rm -rf b` therefore cannot reach a file outside
 `personas/`.
 
+## Intent slots
+
+Besides `<version>.<style>.md`, a slot can carry an intent suffix:
+
+```text
+personas/minimax/_default.creative.md    narrative policy
+personas/minimax/_default.technical.md   engineering policy
+```
+
+Resolution with `intent=technical` and `style=lime`:
+
+```text
+<version>.technical.md
+<version>.lime.md
+<version>.md
+_default.technical.md
+_default.lime.md
+_default.md
+default.md
+```
+
+In `auto` mode a technical prompt injects the technical slot when one exists for
+that model and skips injection otherwise, which keeps coding sessions free of
+persona voice on models that have no engineering variant. Combined with family
+routing this covers the per-model policy pattern: MiniMax-style models can hold a
+narrative policy and an engineering policy side by side, while other families
+just keep their normal persona.
+
 ## Styles
 
 A style is a tag on the filename. `STYLES` is a fixed enum:
@@ -156,9 +184,10 @@ parameters for reasoning models.
 
 | Command | Effect |
 | --- | --- |
-| `/eni` | searchable picker: on, off, status |
+| `/eni` | searchable picker: on, off, auto, status |
 | `/eni on` | inject personas |
 | `/eni off` | stop injecting, keep the bar visible |
+| `/eni auto` | inject only when the prompt reads as creative, or when the model has a technical slot |
 | `/eni status` | print state, style, and resolved file |
 | `/eni-style` | searchable picker of styles that have a file for this model |
 | `/eni-style lime` | set the global style directly; warns if the current model has no such file |
@@ -184,7 +213,7 @@ disabled, so light and dark themes stay coherent.
 
 ```bash
 npm install
-npm test        # 42 core assertions + a pin-lifecycle integration run
+npm test        # 42 core assertions + pin and auto routing integration runs
 npm run check   # tsc --noEmit, strict
 ```
 
@@ -200,6 +229,7 @@ same loader pi uses, so the `.js` → `.ts` import mapping behaves identically.
 | `index.ts` | pi glue: events, commands, picker UI, status bar |
 | `tests/core.test.ts` | exercises `core.ts` against a synthetic tree |
 | `tests/pin.integration.mjs` | drives the real extension with a mocked pi API to check pin apply/release |
+| `tests/auto.integration.mjs` | checks auto mode routing across families and intents |
 
 `core.ts` never imports pi, which keeps it testable with plain Node and free of
 harness coupling.

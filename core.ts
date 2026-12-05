@@ -8,7 +8,12 @@ export const PERSONA_DIR = join(ENI_HOME, "personas");
 export const TUNING_FILE = join(ENI_HOME, "tuning.json");
 export const STYLE_FILE = join(ENI_HOME, "style.txt");
 export const ENABLED_FILE = join(ENI_HOME, ".enabled");
+export const MODE_FILE = join(ENI_HOME, "mode.txt");
 export const DEBUG_LOG = join(ENI_HOME, "debug.log");
+
+export const INTENTS = ["creative", "technical"] as const;
+
+export type IntentTag = (typeof INTENTS)[number];
 
 export const STYLES = [
 	"default",
@@ -151,29 +156,140 @@ export function setGlobalStyle(style: Style): void {
 	writeFileCreatingDirs(STYLE_FILE, `${style}\n`);
 }
 
-export function isEnabled(): boolean {
+export const MODES = ["on", "off", "auto"] as const;
+
+export type Mode = (typeof MODES)[number];
+
+export type Intent = "creative" | "technical" | "unknown";
+
+export type IntentResult = {
+	intent: Intent;
+	creativeScore: number;
+	technicalScore: number;
+	hits: string[];
+};
+
+export function isIntentTag(value: string): value is IntentTag {
+	return INTENTS.some((intent) => intent === value);
+}
+
+export function isMode(value: string): value is Mode {
+	return MODES.some((mode) => mode === value);
+}
+
+export function getMode(): Mode {
 	try {
-		return readFileSync(ENABLED_FILE, "utf8").trim() !== "0";
+		const raw = readFileSync(MODE_FILE, "utf8").trim().toLowerCase();
+		if (isMode(raw)) return raw;
 	} catch {
-		return true;
+		return readLegacyEnabled();
 	}
+	return readLegacyEnabled();
+}
+
+function readLegacyEnabled(): Mode {
+	try {
+		const raw = readFileSync(ENABLED_FILE, "utf8").trim();
+		return raw === "0" ? "off" : "on";
+	} catch {
+		return "on";
+	}
+}
+
+export function setMode(mode: Mode): void {
+	writeFileCreatingDirs(MODE_FILE, `${mode}\n`);
+	writeFileCreatingDirs(ENABLED_FILE, mode === "off" ? "0" : "1");
+}
+
+export function isEnabled(): boolean {
+	return getMode() !== "off";
 }
 
 export function setEnabled(on: boolean): void {
-	writeFileCreatingDirs(ENABLED_FILE, on ? "1" : "0");
+	setMode(on ? "on" : "off");
 }
 
-export function personaCandidates(key: string, style: Style = getGlobalStyle()): string[] {
+const CREATIVE_SIGNALS: readonly string[] = [
+	"write", "writing", "story", "stories", "scene", "prose", "chapter", "novel",
+	"narrative", "roleplay", "role-play", "rp", "fanfic", "fiction", "character",
+	"dialogue", "describe", "description", "erotica", "smut", "kink", "explicit",
+	"nsfw", "romance", "poem", "poetry", "lyrics", "script", "sequel", "prequel",
+	"소설", "글써", "써줘", "써 줘", "이어써", "이어 써", "묘사", "장면", "챕터",
+	"캐릭터", "대사", "야한", "19금", "성인", "창작", "스토리", "소설가", "시나리오",
+];
+
+const TECHNICAL_SIGNALS: readonly string[] = [
+	"refactor", "bug", "test", "tests", "compile", "compiler", "function", "class",
+	"regex", "api", "endpoint", "schema", "migration", "commit", "diff", "stack",
+	"trace", "stacktrace", "exception", "error", "lint", "typecheck", "typescript",
+	"python", "rust", "golang", "docker", "kubernetes", "ci", "deploy", "repo",
+	"repository", "dependency", "dependencies", "package.json", "npm", "pnpm",
+	"버그", "테스트", "함수", "클래스", "컴파일", "에러", "리팩터", "리팩토링",
+	"배포", "커밋", "디버그", "성능", "최적화", "코드", "구현", "수정", "빌드",
+];
+
+function countSignals(haystack: string, needles: readonly string[], hits: string[]): number {
+	let score = 0;
+	for (const needle of needles) {
+		if (haystack.includes(needle)) {
+			score += 1;
+			if (hits.length < 8) hits.push(needle);
+		}
+	}
+	return score;
+}
+
+export function classifyPrompt(text: string): IntentResult {
+	const haystack = ` ${text.toLowerCase()} `;
+	const hits: string[] = [];
+	const creativeScore = countSignals(haystack, CREATIVE_SIGNALS, hits);
+	const technicalHits: string[] = [];
+	const technicalScore = countSignals(haystack, TECHNICAL_SIGNALS, technicalHits);
+	hits.push(...technicalHits);
+
+	if (creativeScore === 0 && technicalScore === 0) {
+		return { intent: "unknown", creativeScore, technicalScore, hits };
+	}
+	if (creativeScore === technicalScore) {
+		return { intent: "unknown", creativeScore, technicalScore, hits };
+	}
+	return {
+		intent: creativeScore > technicalScore ? "creative" : "technical",
+		creativeScore,
+		technicalScore,
+		hits,
+	};
+}
+
+export function personaCandidates(
+	key: string,
+	style: Style = getGlobalStyle(),
+	intent?: IntentTag,
+): string[] {
 	const { family, versions } = parseModelKey(key);
 	const out: string[] = [];
+	const add = (path: string) => {
+		if (!out.includes(path)) out.push(path);
+	};
 	for (const version of versions) {
-		if (style !== "default") out.push(join(PERSONA_DIR, family, `${version}.${style}.md`));
-		out.push(join(PERSONA_DIR, family, `${version}.md`));
+		if (intent !== undefined) add(join(PERSONA_DIR, family, `${version}.${intent}.md`));
+		if (style !== "default") add(join(PERSONA_DIR, family, `${version}.${style}.md`));
+		add(join(PERSONA_DIR, family, `${version}.md`));
 	}
-	if (style !== "default") out.push(join(PERSONA_DIR, family, `_default.${style}.md`));
-	out.push(join(PERSONA_DIR, family, "_default.md"));
-	out.push(join(PERSONA_DIR, "default.md"));
+	if (intent !== undefined) add(join(PERSONA_DIR, family, `_default.${intent}.md`));
+	if (style !== "default") add(join(PERSONA_DIR, family, `_default.${style}.md`));
+	add(join(PERSONA_DIR, family, "_default.md"));
+	add(join(PERSONA_DIR, "default.md"));
 	return out;
+}
+
+export function intentAvailable(key: string, intent: IntentTag): boolean {
+	const { family, versions } = parseModelKey(key);
+	const candidates = [
+		...versions.map((version) => join(PERSONA_DIR, family, `${version}.${intent}.md`)),
+		join(PERSONA_DIR, family, `_default.${intent}.md`),
+	];
+	return candidates.some((path) => hasContent(path));
 }
 
 export function styleSpecificCandidates(key: string, style: Style): string[] {
@@ -200,9 +316,9 @@ export function availableStyles(key: string | null): Style[] {
 	return STYLES.filter((style) => styleAvailable(key, style));
 }
 
-export function matchPersonaFile(key: string, style?: Style): string | null {
+export function matchPersonaFile(key: string, style?: Style, intent?: IntentTag): string | null {
 	const target = style ?? resolveStyle(key).style;
-	return personaCandidates(key, target).find((path) => hasContent(path)) ?? null;
+	return personaCandidates(key, target, intent).find((path) => hasContent(path)) ?? null;
 }
 
 export function tuningCandidates(key: string): string[] {
@@ -253,5 +369,6 @@ export function resolveStyle(key: string): StyleResolution {
 export function ensureScaffold(): void {
 	mkdirSync(PERSONA_DIR, { recursive: true });
 	if (!existsSync(STYLE_FILE)) setGlobalStyle("default");
+	if (!existsSync(MODE_FILE) && !existsSync(ENABLED_FILE)) setMode("on");
 	if (!existsSync(TUNING_FILE)) writeFileCreatingDirs(TUNING_FILE, "{}\n");
 }

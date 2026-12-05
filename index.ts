@@ -19,14 +19,18 @@ import {
 	STYLES,
 	availableStyles,
 	ensureScaffold,
-	isEnabled,
+	classifyPrompt,
+	intentAvailable,
+	getMode,
+	type Mode,
+	type IntentTag,
 	isStyle,
 	getGlobalStyle,
 	matchPersonaFile,
 	parseModelKey,
 	resolveStyle,
 	resolveTuning,
-	setEnabled,
+	setMode,
 	setGlobalStyle,
 	type Style,
 	type ThinkingLevel,
@@ -57,18 +61,18 @@ type PickerConfig = { title: string; items: readonly PickerItem[]; current: stri
 
 type ThinkingPin = { applied: ThinkingLevel; restore: ThinkingLevel };
 
-type StatusInput = { enabled: boolean; pin: ThinkingPin | null };
+type StatusInput = { mode: Mode; injecting: boolean; pin: ThinkingPin | null };
 
-type BooleanChoice = "on" | "off" | "status";
+type ModeChoice = Mode | "status";
 
-const BOOLEAN_CHOICES: readonly BooleanChoice[] = ["on", "off", "status"];
+const MODE_CHOICES: readonly ModeChoice[] = ["on", "off", "auto", "status"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isBooleanChoice(value: string): value is BooleanChoice {
-	return BOOLEAN_CHOICES.some((choice) => choice === value);
+function isModeChoice(value: string): value is ModeChoice {
+	return MODE_CHOICES.some((choice) => choice === value);
 }
 
 function debugLog(entry: Readonly<Record<string, unknown>>): void {
@@ -117,15 +121,16 @@ function termWidth(): number {
 
 function statusBar(ctx: ExtensionContext, input: StatusInput): string {
 	const theme = ctx.ui.theme;
-	const enabled = input.enabled;
+	const enabled = input.injecting;
 	const key = modelKey(ctx);
 
 	const baseBg = theme.colors[enabled ? "userMessageBg" : "toolErrorBg"];
-	const pillColor = enabled ? theme.colors.accent : theme.colors.error;
-	const pillTone = enabled ? "accent" : "error";
+	const pillColor =
+		input.mode === "auto" ? theme.colors.warning : enabled ? theme.colors.accent : theme.colors.error;
+	const pillTone = input.mode === "auto" ? "warning" : enabled ? "accent" : "error";
 
 	const lock = enabled ? LOCK_ON : LOCK_OFF;
-	const pillLabel = enabled ? "ENI" : "NORMAL";
+	const pillLabel = input.mode === "auto" ? "AUTO" : enabled ? "ENI" : "NORMAL";
 
 	const badge = theme.style(` ${pillLabel} `, { bg: pillColor, fg: baseBg, bold: true });
 	const caps = `${theme.fg(pillTone, "\u2590")}${badge}${theme.fg(pillTone, "\u258C")}`;
@@ -350,15 +355,15 @@ function emitStyleNotice(ctx: ExtensionContext, style: Style, key: string | null
 	ctx.ui.notify(`style ${style}\nfile ${key === null ? "none" : personaLabel(key, style)}`, "info");
 }
 
-function emitToggleNotice(ctx: ExtensionContext, enabled: boolean): void {
-	ctx.ui.notify(enabled ? "pi-eni on" : "pi-eni off", "info");
+function emitModeNotice(ctx: ExtensionContext, mode: Mode): void {
+	ctx.ui.notify(`pi-eni ${mode}`, "info");
 }
 
 function emitStatusNotice(ctx: ExtensionContext, input: StatusInput): void {
 	const key = modelKey(ctx);
 	const style = key === null ? getGlobalStyle() : resolveStyle(key).style;
 	const lines = [
-		`pi-eni ${input.enabled ? "on" : "off"}`,
+		`pi-eni ${input.mode}`,
 		`style ${style}`,
 		`file ${key === null ? "none" : personaLabel(key, style)}`,
 	];
@@ -386,6 +391,39 @@ export default function piEni(pi: ExtensionAPI): void {
 	let cachedModelKey: string | null = null;
 	let pin: ThinkingPin | null = null;
 	let suppressedFor: string | null = null;
+	let creativeLatch = false;
+	let injecting = true;
+	let activeIntent: IntentTag | undefined;
+
+	type Decision = { inject: boolean; intent: IntentTag | undefined };
+
+	function decide(prompt: string | undefined, key: string | null): Decision {
+		const mode = getMode();
+		if (mode === "on") return { inject: true, intent: undefined };
+		if (mode === "off") return { inject: false, intent: undefined };
+		if (creativeLatch) return { inject: true, intent: "creative" };
+		if (prompt === undefined) {
+			return { inject: injecting, intent: activeIntent };
+		}
+
+		const result = classifyPrompt(prompt);
+		debugLog({
+			kind: "auto",
+			intent: result.intent,
+			creative: result.creativeScore,
+			technical: result.technicalScore,
+			hits: result.hits,
+		});
+
+		if (result.intent === "creative") {
+			creativeLatch = true;
+			return { inject: true, intent: "creative" };
+		}
+		if (result.intent === "technical" && key !== null && intentAvailable(key, "technical")) {
+			return { inject: true, intent: "technical" };
+		}
+		return { inject: false, intent: undefined };
+	}
 
 	function setThinkingLevelSafe(level: ThinkingLevel): void {
 		try {
@@ -412,7 +450,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	}
 
 	function syncStatus(ctx: ExtensionContext): void {
-		refreshStatus(ctx, { enabled: isEnabled(), pin });
+		refreshStatus(ctx, { mode: getMode(), injecting, pin });
 	}
 
 	pi.registerCommand("eni-style", {
@@ -466,9 +504,9 @@ export default function piEni(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("eni", {
-		description: "pi-eni: toggle persona injection",
+		description: "pi-eni: on, off, or auto persona injection",
 		getArgumentCompletions: (prefix) => {
-			const matches = BOOLEAN_CHOICES.filter((choice) => choice.startsWith(prefix.toLowerCase()));
+			const matches = MODE_CHOICES.filter((choice) => choice.startsWith(prefix.toLowerCase()));
 			if (matches.length === 0) return null;
 			return matches.map((choice) => ({ value: choice, label: choice }));
 		},
@@ -478,63 +516,70 @@ export default function piEni(pi: ExtensionAPI): void {
 			cachedModelKey = key;
 			const arg = args.trim().toLowerCase();
 
-			const apply = (enabled: boolean): void => {
-				setEnabled(enabled);
+			const apply = (mode: Mode): void => {
+				setMode(mode);
 				suppressedFor = null;
-				refreshStatus(ctx, { enabled, pin });
-				emitToggleNotice(ctx, enabled);
+				creativeLatch = false;
+				activeIntent = undefined;
+				injecting = mode !== "off";
+				refreshStatus(ctx, { mode, injecting, pin });
+				emitModeNotice(ctx, mode);
 			};
 
-			if (arg === "on") {
-				apply(true);
-				return;
-			}
-			if (arg === "off") {
-				apply(false);
-				return;
-			}
-			if (arg === "status") {
-				emitStatusNotice(ctx, { enabled: isEnabled(), pin });
-				return;
-			}
 			if (arg.length > 0) {
-				ctx.ui.notify(`usage: /eni [on|off|status]`, "warning");
+				if (!isModeChoice(arg)) {
+					ctx.ui.notify("usage: /eni [on|off|auto|status]", "warning");
+					return;
+				}
+				if (arg === "status") {
+					emitStatusNotice(ctx, { mode: getMode(), injecting, pin });
+					return;
+				}
+				apply(arg);
 				return;
 			}
 
 			const items: PickerItem[] = [
-				{ value: "on", label: "on", hint: "inject persona" },
-				{ value: "off", label: "off", hint: "stop injecting" },
+				{ value: "on", label: "on", hint: "always inject" },
+				{ value: "off", label: "off", hint: "never inject" },
+				{ value: "auto", label: "auto", hint: "only for creative prompts" },
 				{ value: "status", label: "status", hint: "show current state" },
 			];
 
 			const picked = await showPicker(ctx, {
 				title: "pi-eni",
 				items,
-				current: isEnabled() ? "on" : "off",
+				current: getMode(),
 			});
 			if (picked === null) return;
-			if (!isBooleanChoice(picked)) return;
+			if (!isModeChoice(picked)) return;
 			if (picked === "status") {
-				emitStatusNotice(ctx, { enabled: isEnabled(), pin });
+				emitStatusNotice(ctx, { mode: getMode(), injecting, pin });
 				return;
 			}
-			apply(picked === "on");
+			apply(picked);
 		},
 	});
 
 	pi.on("before_agent_start", (event, ctx) => {
-		if (!isEnabled()) {
+		const key = modelKey(ctx);
+		const prompt = event.messageType === "user" ? event.prompt : undefined;
+		const wasInjecting = injecting;
+		const decision = decide(prompt, key);
+		injecting = decision.inject;
+		activeIntent = decision.intent;
+
+		if (!injecting) {
 			delete event.systemPromptOptions.sections["persona"];
 			if (releaseThinkingPin()) syncStatus(ctx);
+			if (wasInjecting) syncStatus(ctx);
 			return;
 		}
 
-		const key = modelKey(ctx);
 		if (key === null) return;
 
 		const style = resolveStyle(key);
-		const file = matchPersonaFile(key, style.style);
+		const file = matchPersonaFile(key, style.style, activeIntent);
 
 		if (file === null) {
 			delete event.systemPromptOptions.sections["persona"];
@@ -548,6 +593,7 @@ export default function piEni(pi: ExtensionAPI): void {
 				kind: "persona",
 				key,
 				style: style.style,
+				intent: activeIntent ?? "none",
 				source: style.source,
 				file: relative(PERSONA_DIR, file),
 			});
@@ -565,7 +611,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	});
 
 	pi.on("before_provider_request", (event, ctx) => {
-		if (!isEnabled()) return;
+		if (!injecting) return;
 		const key = modelKey(ctx);
 		if (key === null) return;
 
@@ -612,6 +658,9 @@ export default function piEni(pi: ExtensionAPI): void {
 	pi.on("session_start", (_event, ctx) => {
 		ensureScaffold();
 		cachedModelKey = modelKey(ctx);
+		creativeLatch = false;
+		activeIntent = undefined;
+		injecting = getMode() !== "off";
 		syncStatus(ctx);
 	});
 
