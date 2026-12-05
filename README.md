@@ -209,6 +209,7 @@ parameters for reasoning models.
 | `/eni status` | print state, style, and resolved file |
 | `/eni-style` | searchable picker of styles that have a file for this model |
 | `/eni-style lime` | set the global style directly; warns if the current model has no such file |
+| `/eni-import <file> [creative\|technical]` | install a persona from a markdown file or a `.skill`/`.zip` package into this model's family slot |
 
 The status bar follows the active pi theme and fills the full terminal width. The
 chip reports both the mode and whether this turn is actually injecting (`AUTO +`
@@ -260,9 +261,21 @@ harness coupling.
 
 ## Persona content
 
-pi-eni routes text; it does not ship it. The `templates/` directory shows the
-filename convention with placeholder files. Populate `personas/` with whatever
+pi-eni routes text; it does not ship it. Populate `personas/` with whatever
 system-prompt text you want for each model and style.
+
+For a quick start, `/eni-import` reads a persona from disk and writes it into the
+slot for the active model:
+
+```text
+/eni-import ./my-persona.md              -> personas/<family>/_default.md
+/eni-import ./my-persona.md creative     -> personas/<family>/_default.creative.md
+/eni-import ./policy.skill technical     -> personas/<family>/_default.technical.md
+```
+
+`.skill` and `.zip` packages are read directly: pi-eni pulls `SKILL.md` out of the
+archive, so an Agent Skills package needs no manual unpacking. The command writes
+inside `personas/` only and refuses anything that resolves elsewhere.
 
 Behaviour of the injected text is your responsibility, along with the terms of
 service of whichever provider you point it at.

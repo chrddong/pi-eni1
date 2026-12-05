@@ -22,6 +22,8 @@ import {
 	classifyPrompt,
 	type IntentResult,
 	intentAvailable,
+	readPersonaSource,
+	writePersonaSlot,
 	getMode,
 	type Mode,
 	type IntentTag,
@@ -79,6 +81,10 @@ const MODE_CHOICES: readonly ModeChoice[] = ["on", "off", "auto", "status"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isIntentArg(value: string): value is IntentTag {
+	return value === "creative" || value === "technical";
 }
 
 function isModeChoice(value: string): value is ModeChoice {
@@ -518,6 +524,47 @@ export default function piEni(pi: ExtensionAPI): void {
 			if (picked === null) return;
 			if (!isStyle(picked)) return;
 			apply(picked);
+		},
+	});
+
+	pi.registerCommand("eni-import", {
+		description: "pi-eni: install a persona from a file or .skill/.zip into this model's slot",
+		getArgumentCompletions: (prefix) => {
+			const hints = ["creative", "technical"];
+			const matches = hints.filter((hint) => hint.startsWith(prefix.toLowerCase()));
+			if (matches.length === 0) return null;
+			return matches.map((hint) => ({ value: hint, label: hint }));
+		},
+		handler: async (args, ctx) => {
+			ensureScaffold();
+			const key = modelKey(ctx);
+			if (key === null) {
+				ctx.ui.notify("select a model first", "warning");
+				return;
+			}
+
+			const parts = args.trim().split(/\s+/).filter((part) => part.length > 0);
+			const path = parts[0];
+			if (path === undefined) {
+				ctx.ui.notify("usage: /eni-import <file> [creative|technical]", "warning");
+				return;
+			}
+
+			const intentArg = parts[1]?.toLowerCase();
+			if (intentArg !== undefined && !isIntentArg(intentArg)) {
+				ctx.ui.notify(`unknown slot ${intentArg}; use creative or technical`, "error");
+				return;
+			}
+
+			const body = readPersonaSource(path);
+			if (body === null) {
+				ctx.ui.notify(`could not read persona from ${path}`, "error");
+				return;
+			}
+
+			const written = writePersonaSlot(key, intentArg, body);
+			const slot = relative(PERSONA_DIR, written);
+			ctx.ui.notify(`imported ${body.length} bytes into ${slot}`, "info");
 		},
 	});
 

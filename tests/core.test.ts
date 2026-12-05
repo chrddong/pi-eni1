@@ -21,6 +21,9 @@ const {
 	personaCandidates,
 	classifyPrompt,
 	intentAvailable,
+	readPersonaSource,
+	readSkillFromZip,
+	writePersonaSlot,
 	resetContentCache,
 	resetTuningCache,
 	resolveStyle,
@@ -381,6 +384,75 @@ test("version intent slot beats family intent slot", () => {
 	writePersona("kimi/k3.technical.md", "kimi k3 code policy\n");
 	const technical = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default", "technical");
 	assert.ok(technical !== null && technical.endsWith("kimi/k3.technical.md"));
+});
+
+console.log("\nskill import");
+
+function buildStoredZip(name: string, body: string): Buffer {
+	const data = Buffer.from(body, "utf8");
+	const nameBuf = Buffer.from(name, "utf8");
+	const local = Buffer.alloc(30);
+	local.writeUInt32LE(0x04034b50, 0);
+	local.writeUInt16LE(0, 6);
+	local.writeUInt16LE(0, 8);
+	local.writeUInt32LE(0, 14);
+	local.writeUInt32LE(data.length, 18);
+	local.writeUInt32LE(data.length, 22);
+	local.writeUInt16LE(nameBuf.length, 26);
+	const central = Buffer.alloc(46);
+	central.writeUInt32LE(0x02014b50, 0);
+	central.writeUInt16LE(0, 4);
+	central.writeUInt16LE(0, 6);
+	central.writeUInt16LE(0, 8);
+	central.writeUInt32LE(0, 16);
+	central.writeUInt32LE(data.length, 20);
+	central.writeUInt32LE(data.length, 24);
+	central.writeUInt16LE(nameBuf.length, 28);
+	central.writeUInt32LE(0, 42);
+	const centralOffset = local.length + nameBuf.length + data.length;
+	const eocd = Buffer.alloc(22);
+	eocd.writeUInt32LE(0x06054b50, 0);
+	eocd.writeUInt16LE(1, 8);
+	eocd.writeUInt16LE(1, 10);
+	eocd.writeUInt32LE(central.length + nameBuf.length, 12);
+	eocd.writeUInt32LE(centralOffset, 16);
+	return Buffer.concat([local, nameBuf, data, central, nameBuf, eocd]);
+}
+
+test("reads SKILL.md out of a stored zip", () => {
+	const zipPath = join(core.ENI_HOME, "sample.skill");
+	writeFileSync(zipPath, buildStoredZip("sample/SKILL.md", "---\nname: sample\n---\n\nbody\n"));
+	assert.equal(readSkillFromZip(zipPath), "---\nname: sample\n---\n\nbody");
+	rmSync(zipPath, { force: true });
+});
+
+test("reads a plain markdown persona file", () => {
+	const mdPath = join(core.ENI_HOME, "plain.md");
+	writeFileSync(mdPath, "plain persona\n", "utf8");
+	assert.equal(readPersonaSource(mdPath), "plain persona");
+	rmSync(mdPath, { force: true });
+});
+
+test("returns null for unreadable sources", () => {
+	assert.equal(readPersonaSource(join(core.ENI_HOME, "absent.md")), null);
+	assert.equal(readSkillFromZip(join(core.ENI_HOME, "absent.zip")), null);
+});
+
+test("writes into the family slot with an intent suffix", () => {
+	const written = writePersonaSlot(`${RELAY_A}/minimax-m4`, "technical", "code policy\n");
+	assert.ok(written.endsWith("minimax/_default.technical.md"));
+	assert.equal(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default", "technical"), written);
+});
+
+test("writes an un-suffixed slot without intent", () => {
+	const written = writePersonaSlot(`${RELAY_A}/importerfamily-v9`, undefined, "imported persona\n");
+	assert.ok(written.endsWith("importerfamily/_default.md"));
+	assert.equal(matchPersonaFile(`${RELAY_A}/importerfamily-v9`, "default"), written);
+});
+
+test("refuses to write outside the persona directory", () => {
+	const written = writePersonaSlot(`${RELAY_A}/..`, undefined, "x\n");
+	assert.ok(written.startsWith(PERSONA_DIR), written);
 });
 
 console.log("\nhasContent caching");

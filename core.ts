@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { inflateRawSync } from "node:zlib";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -414,4 +415,95 @@ export function ensureScaffold(): void {
 	if (!existsSync(STYLE_FILE)) setGlobalStyle("default");
 	if (!existsSync(MODE_FILE) && !existsSync(ENABLED_FILE)) setMode("on");
 	if (!existsSync(TUNING_FILE)) writeFileCreatingDirs(TUNING_FILE, "{}\n");
+}
+
+type ZipEntry = { name: string; method: number; compressedSize: number; localOffset: number };
+
+function findEndOfCentralDirectory(buffer: Buffer): number {
+	for (let offset = buffer.length - 22; offset >= 0; offset--) {
+		if (buffer.readUInt32LE(offset) === 0x06054b50) return offset;
+	}
+	return -1;
+}
+
+function readZipEntries(buffer: Buffer): ZipEntry[] {
+	const eocd = findEndOfCentralDirectory(buffer);
+	if (eocd === -1) return [];
+	const count = buffer.readUInt16LE(eocd + 10);
+	let offset = buffer.readUInt32LE(eocd + 16);
+	const entries: ZipEntry[] = [];
+
+	for (let index = 0; index < count; index++) {
+		if (offset + 46 > buffer.length) break;
+		if (buffer.readUInt32LE(offset) !== 0x02014b50) break;
+		const method = buffer.readUInt16LE(offset + 10);
+		const compressedSize = buffer.readUInt32LE(offset + 20);
+		const nameLength = buffer.readUInt16LE(offset + 28);
+		const extraLength = buffer.readUInt16LE(offset + 30);
+		const commentLength = buffer.readUInt16LE(offset + 32);
+		const localOffset = buffer.readUInt32LE(offset + 42);
+		const name = buffer.subarray(offset + 46, offset + 46 + nameLength).toString("utf8");
+		entries.push({ name, method, compressedSize, localOffset });
+		offset += 46 + nameLength + extraLength + commentLength;
+	}
+
+	return entries;
+}
+
+function readZipEntryData(buffer: Buffer, entry: ZipEntry): Buffer {
+	const header = entry.localOffset;
+	if (header + 30 > buffer.length) return Buffer.alloc(0);
+	const nameLength = buffer.readUInt16LE(header + 26);
+	const extraLength = buffer.readUInt16LE(header + 28);
+	const start = header + 30 + nameLength + extraLength;
+	const raw = buffer.subarray(start, start + entry.compressedSize);
+	if (entry.method === 0) return raw;
+	if (entry.method === 8) return inflateRawSync(raw);
+	return Buffer.alloc(0);
+}
+
+export function readSkillFromZip(zipPath: string): string | null {
+	let buffer: Buffer;
+	try {
+		buffer = readFileSync(zipPath);
+	} catch {
+		return null;
+	}
+
+	const entries = readZipEntries(buffer);
+	const match =
+		entries.find((entry) => /(^|\/)SKILL\.md$/i.test(entry.name)) ??
+		entries.find((entry) => /\.md$/i.test(entry.name) && !entry.name.endsWith("/"));
+	if (match === undefined) return null;
+
+	const text = readZipEntryData(buffer, match).toString("utf8").trim();
+	return text.length > 0 ? text : null;
+}
+
+export function readPersonaSource(path: string): string | null {
+	try {
+		const stats = statSync(path);
+		if (!stats.isFile()) return null;
+	} catch {
+		return null;
+	}
+
+	const zipped = readSkillFromZip(path);
+	if (zipped !== null) return zipped;
+
+	try {
+		const text = readFileSync(path, "utf8").trim();
+		return text.length > 0 ? text : null;
+	} catch {
+		return null;
+	}
+}
+
+export function writePersonaSlot(key: string, intent: IntentTag | undefined, body: string): string {
+	const { family } = parseModelKey(key);
+	const safeFamily = family === "" ? "_unknown" : family;
+	const name = intent === undefined ? "_default.md" : `_default.${intent}.md`;
+	const target = join(PERSONA_DIR, safeFamily, name);
+	writeFileCreatingDirs(target, body.endsWith("\n") ? body : `${body}\n`);
+	return target;
 }
