@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { relative } from "node:path";
-import { DynamicBorder, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import {
 	Container,
 	Input,
@@ -11,13 +11,13 @@ import {
 	visibleWidth,
 	type KeybindingsManager,
 	type TUI,
-	type Theme,
 } from "@earendil-works/pi-tui";
 
 import {
 	DEBUG_LOG,
 	PERSONA_DIR,
 	STYLES,
+	availableStyles,
 	ensureScaffold,
 	isEnabled,
 	isStyle,
@@ -62,17 +62,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readString(source: Record<string, unknown>, key: string): string | null {
-	const value = source[key];
-	return typeof value === "string" ? value : null;
-}
-
 function isBooleanChoice(value: string): value is BooleanChoice {
 	return (BOOLEAN_CHOICES as readonly string[]).includes(value);
 }
 
 function debugLog(entry: Readonly<Record<string, unknown>>): void {
-	if (process.env.PERSONA_ROUTER_DEBUG === undefined) return;
+	if (process.env["PI_ENI_DEBUG"] === undefined) return;
 	try {
 		appendFileSync(DEBUG_LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`, "utf8");
 	} catch {
@@ -100,7 +95,7 @@ function tuningParts(tuning: Tuning | undefined): string[] {
 function termWidth(): number {
 	const cols = process.stdout.columns;
 	if (typeof cols === "number" && cols > 0) return cols;
-	const env = Number.parseInt(process.env.COLUMNS ?? "", 10);
+	const env = Number.parseInt(process.env["COLUMNS"] ?? "", 10);
 	if (Number.isFinite(env) && env > 0) return env;
 	return FALLBACK_WIDTH;
 }
@@ -121,7 +116,7 @@ function statusBar(ctx: ExtensionContext, enabled: boolean): string {
 
 	if (key === null) {
 		const plainLabel = ` ${lock} \u2590 ${pillLabel} \u258C no model `;
-		const fill = Math.max(1, termWidth() - visibleWidth(plainLabel) - 1);
+		const fill = Math.max(1, termWidth() - visibleWidth(plainLabel));
 		const styled = ` ${lock} ${caps} ${theme.fg("warning", "no model")} `;
 		return (
 			theme.style(styled, { bg: baseBg }) +
@@ -169,7 +164,6 @@ class Picker extends Container {
 	private readonly searchInput: Input;
 	private readonly listContainer: Container;
 	private readonly items: readonly PickerItem[];
-	private readonly config: PickerConfig;
 	private readonly onDone: (value: string | null) => void;
 	private readonly tui: TUI;
 	private readonly theme: Theme;
@@ -199,7 +193,6 @@ class Picker extends Container {
 		this.tui = tui;
 		this.theme = theme;
 		this.kb = kb;
-		this.config = config;
 		this.items = config.items;
 		this.filtered = config.items;
 		this.onDone = onDone;
@@ -232,7 +225,7 @@ class Picker extends Container {
 		this.filtered =
 			query.length === 0
 				? this.items
-				: fuzzyFilter(this.items, query, (item) => `${item.value} ${item.label} ${item.hint}`);
+				: fuzzyFilter([...this.items], query, (item) => `${item.value} ${item.label} ${item.hint}`);
 		this.selectedIndex =
 			query.length > 0 ? 0 : Math.min(this.selectedIndex, Math.max(0, this.filtered.length - 1));
 		this.updateList();
@@ -321,7 +314,8 @@ async function showPicker(ctx: ExtensionContext, config: PickerConfig): Promise<
 }
 
 function styleItems(key: string | null): PickerItem[] {
-	return STYLES.filter((style) => key === null || matchPersonaFile(key, style) !== null).map((style) => ({
+	const styles: readonly Style[] = key === null ? STYLES : availableStyles(key);
+	return styles.map((style) => ({
 		value: style,
 		label: style,
 		hint: key === null ? "" : personaLabel(key, style),
@@ -375,7 +369,7 @@ export default function piEni(pi: ExtensionAPI): void {
 		getArgumentCompletions: (prefix) => {
 			const key = cachedModelKey;
 			const current = getGlobalStyle();
-			const pool = key === null ? [...STYLES] : STYLES.filter((s) => matchPersonaFile(key, s) !== null);
+			const pool: readonly Style[] = key === null ? STYLES : availableStyles(key);
 			const matches = pool.filter((style) => style.startsWith(prefix.toLowerCase()));
 			if (matches.length === 0) return null;
 			return matches.map((style) => ({
@@ -399,7 +393,7 @@ export default function piEni(pi: ExtensionAPI): void {
 					ctx.ui.notify(`unknown style ${arg}`, "error");
 					return;
 				}
-				if (key !== null && matchPersonaFile(key, arg) === null) {
+				if (key !== null && !availableStyles(key).includes(arg)) {
 					ctx.ui.notify(`no ${arg} persona for this model`, "warning");
 					return;
 				}
@@ -478,7 +472,7 @@ export default function piEni(pi: ExtensionAPI): void {
 
 	pi.on("before_agent_start", (event, ctx) => {
 		if (!isEnabled()) {
-			delete event.systemPromptOptions.sections.persona;
+			delete event.systemPromptOptions.sections["persona"];
 			return;
 		}
 
@@ -489,12 +483,12 @@ export default function piEni(pi: ExtensionAPI): void {
 		const file = matchPersonaFile(key, style.style);
 
 		if (file === null) {
-			delete event.systemPromptOptions.sections.persona;
+			delete event.systemPromptOptions.sections["persona"];
 			debugLog({ kind: "persona", key, style: style.style, source: style.source, file: null });
 		} else {
 			const text = readFileSync(file, "utf8").trim();
 			if (text.length > 0) {
-				event.systemPromptOptions.sections.persona = text;
+				event.systemPromptOptions.sections["persona"] = text;
 			}
 			debugLog({
 				kind: "persona",
