@@ -1,0 +1,299 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const sandbox = mkdtempSync(join(tmpdir(), "pi-eni-test-"));
+process.env["PI_ENI_HOME"] = sandbox;
+
+const core = await import("../core.ts");
+
+const {
+	PERSONA_DIR,
+	STYLES,
+	availableStyles,
+	ensureScaffold,
+	getGlobalStyle,
+	isStyle,
+	matchPersonaFile,
+	parseModelKey,
+	personaCandidates,
+	resetTuningCache,
+	resolveStyle,
+	resolveTuning,
+	setGlobalStyle,
+	styleSpecificCandidates,
+	tuningCandidates,
+} = core;
+
+const RELAY_A = "relay-a";
+const RELAY_B = "relay-b";
+const RELAY_C = "relay-c";
+
+let passed = 0;
+let failed = 0;
+
+function test(name: string, fn: () => void): void {
+	try {
+		fn();
+		passed += 1;
+		console.log(`  ok   ${name}`);
+	} catch (error) {
+		failed += 1;
+		console.error(`  FAIL ${name}`);
+		console.error(`       ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+function rel(path: string): string {
+	return path.slice(PERSONA_DIR.length + 1);
+}
+
+function writePersona(relativePath: string, body: string): void {
+	const target = join(PERSONA_DIR, relativePath);
+	mkdirSync(join(target, ".."), { recursive: true });
+	writeFileSync(target, body, "utf8");
+}
+
+function writeTuning(body: string): void {
+	writeFileSync(join(sandbox, "tuning.json"), body, "utf8");
+	resetTuningCache();
+}
+
+ensureScaffold();
+
+writePersona("claude/opus-4-6.md", "claude opus 4-6 persona\n");
+writePersona("claude/opus-4-8.md", "");
+writePersona("claude/_default.md", "claude family persona\n");
+writePersona("glm/5-3-flash.md", "glm 5-3-flash persona\n");
+writePersona("kimi/k3.md", "kimi k3 persona\n");
+writeTuning('{"glm":{"temperature":0.1,"thinkingLevel":"low"}}');
+
+console.log("\nparseModelKey");
+
+test("splits family and version chain", () => {
+	const parsed = parseModelKey("anthropic/claude-opus-4-6");
+	assert.equal(parsed.family, "claude");
+	assert.deepEqual(parsed.versions, ["opus-4-6", "opus-4", "opus"]);
+});
+
+test("ignores relay provider segment", () => {
+	const parsed = parseModelKey(`${RELAY_A}/claude-opus-4-6`);
+	assert.equal(parsed.family, "claude");
+	assert.deepEqual(parsed.versions, ["opus-4-6", "opus-4", "opus"]);
+});
+
+test("normalizes dots to dashes", () => {
+	assert.deepEqual(parseModelKey(`${RELAY_A}/claude-sonnet-4.5`).versions, [
+		"sonnet-4-5",
+		"sonnet-4",
+		"sonnet",
+	]);
+});
+
+test("strips colon suffix", () => {
+	assert.equal(parseModelKey(`${RELAY_A}/vendor/trinity-large-preview:free`).family, "trinity");
+});
+
+test("uses last path segment", () => {
+	const parsed = parseModelKey(`${RELAY_B}/vendor/kimi-k3.1-pro`);
+	assert.equal(parsed.family, "kimi");
+	assert.deepEqual(parsed.versions, ["k3-1-pro", "k3-1", "k3"]);
+});
+
+test("applies family aliases", () => {
+	assert.equal(parseModelKey("anthropic/claude-3-5-haiku").family, "claude");
+	assert.equal(parseModelKey("openai/gpt-4o").family, "gpt");
+	assert.equal(parseModelKey("google/gemini-2.5-pro").family, "gemini");
+	assert.equal(parseModelKey("moonshotai/kimi-k3").family, "kimi");
+	assert.equal(parseModelKey("z-ai/glm-4.7").family, "glm");
+});
+
+test("handles id without dash", () => {
+	const parsed = parseModelKey(`${RELAY_C}/deepseek`);
+	assert.equal(parsed.family, "deepseek");
+	assert.deepEqual(parsed.versions, []);
+});
+
+console.log("\nisStyle");
+
+test("accepts every declared style", () => {
+	for (const style of STYLES) assert.ok(isStyle(style));
+});
+
+test("rejects unknown styles", () => {
+	assert.ok(!isStyle("hardened"));
+	assert.ok(!isStyle(""));
+});
+
+console.log("\npersonaCandidates");
+
+test("default style lists plain files then fallbacks", () => {
+	assert.deepEqual(
+		personaCandidates(`${RELAY_A}/claude-opus-4-6`, "default").map(rel),
+		["claude/opus-4-6.md", "claude/opus-4.md", "claude/opus.md", "claude/_default.md", "default.md"],
+	);
+});
+
+test("styled variants interleave before plain", () => {
+	assert.deepEqual(
+		personaCandidates(`${RELAY_A}/claude-opus-4-6`, "lime").map(rel),
+		[
+			"claude/opus-4-6.lime.md",
+			"claude/opus-4-6.md",
+			"claude/opus-4.lime.md",
+			"claude/opus-4.md",
+			"claude/opus.lime.md",
+			"claude/opus.md",
+			"claude/_default.lime.md",
+			"claude/_default.md",
+			"default.md",
+		],
+	);
+});
+
+console.log("\nstyleSpecificCandidates");
+
+test("default style includes global fallback", () => {
+	assert.deepEqual(
+		styleSpecificCandidates(`${RELAY_A}/claude-opus-4-6`, "default").map(rel),
+		["claude/opus-4-6.md", "claude/opus-4.md", "claude/opus.md", "claude/_default.md", "default.md"],
+	);
+});
+
+test("styled variants exclude plain fallbacks", () => {
+	assert.deepEqual(
+		styleSpecificCandidates(`${RELAY_A}/claude-opus-4-6`, "lime").map(rel),
+		["claude/opus-4-6.lime.md", "claude/opus-4.lime.md", "claude/opus.lime.md", "claude/_default.lime.md"],
+	);
+});
+
+console.log("\navailableStyles");
+
+test("falls back to default when no styled files exist", () => {
+	assert.deepEqual(availableStyles(`${RELAY_C}/kimi-k3`), ["default"]);
+});
+
+test("returns empty for unknown models", () => {
+	assert.deepEqual(availableStyles(`${RELAY_A}/unknown-model-1`), []);
+});
+
+test("returns default for null key", () => {
+	assert.deepEqual(availableStyles(null), ["default"]);
+});
+
+console.log("\nmatchPersonaFile");
+
+test("resolves exact version file", () => {
+	const file = matchPersonaFile(`${RELAY_A}/claude-opus-4-6`, "default");
+	assert.ok(file !== null && rel(file) === "claude/opus-4-6.md");
+});
+
+test("skips empty version file and uses family fallback", () => {
+	const file = matchPersonaFile(`${RELAY_A}/claude-opus-4-8`, "default");
+	assert.ok(file !== null && rel(file) === "claude/_default.md");
+});
+
+test("strips trailing qualifiers", () => {
+	const file = matchPersonaFile(`${RELAY_A}/claude-opus-4-6-high`, "default");
+	assert.ok(file !== null && rel(file) === "claude/opus-4-6.md");
+});
+
+test("normalizes dotted versions", () => {
+	const file = matchPersonaFile(`${RELAY_C}/glm-5.3-flash`, "default");
+	assert.ok(file !== null && rel(file) === "glm/5-3-flash.md");
+});
+
+test("styled request falls back to plain when no styled file exists", () => {
+	const file = matchPersonaFile(`${RELAY_C}/kimi-k3`, "lime");
+	assert.ok(file !== null && rel(file) === "kimi/k3.md");
+});
+
+console.log("\ntuningCandidates");
+
+test("walks version chain then family then wildcard", () => {
+	assert.deepEqual(tuningCandidates(`${RELAY_C}/glm-5.3-flash`), [
+		"glm/5-3-flash",
+		"glm/5-3",
+		"glm/5",
+		"glm",
+		"*",
+	]);
+});
+
+test("handles id without dash", () => {
+	assert.deepEqual(tuningCandidates(`${RELAY_C}/deepseek`), ["deepseek", "*"]);
+});
+
+console.log("\nresolveTuning / resolveStyle");
+
+test("resolves family tuning entry", () => {
+	resetTuningCache();
+	const match = resolveTuning(`${RELAY_C}/glm-5.3-flash`);
+	assert.ok(match !== null);
+	assert.equal(match?.name, "glm");
+	assert.equal(match?.tuning.temperature, 0.1);
+});
+
+test("returns null when no tuning applies", () => {
+	resetTuningCache();
+	assert.equal(resolveTuning(`${RELAY_A}/claude-opus-4-6`), null);
+});
+
+test("defaults to global style file", () => {
+	resetTuningCache();
+	const resolution = resolveStyle(`${RELAY_A}/claude-opus-4-6`);
+	assert.equal(resolution.style, getGlobalStyle());
+	assert.equal(resolution.source, "style.txt");
+});
+
+test("per-key style override wins over global pin", () => {
+	writeTuning('{"claude":{"style":"writer"}}');
+	const resolution = resolveStyle(`${RELAY_A}/claude-opus-4-6`);
+	assert.equal(resolution.style, "writer");
+	assert.equal(resolution.source, "tuning:claude");
+	writeTuning('{"glm":{"temperature":0.1,"thinkingLevel":"low"}}');
+});
+
+console.log("\nstyled fixture detection");
+
+const fixtureFamily = "fixturefamily";
+
+try {
+	writePersona(`${fixtureFamily}/v1.md`, "fixture plain\n");
+
+	test("styled file becomes selectable", () => {
+		writePersona(`${fixtureFamily}/v1.lime.md`, "fixture lime\n");
+		assert.deepEqual(availableStyles(`${RELAY_A}/${fixtureFamily}-v1`), ["default", "lime"]);
+	});
+
+	test("styled file wins over plain for its style", () => {
+		const file = matchPersonaFile(`${RELAY_A}/${fixtureFamily}-v1`, "lime");
+		assert.ok(file !== null && rel(file) === `${fixtureFamily}/v1.lime.md`);
+	});
+
+	test("styled file does not leak to other models", () => {
+		assert.ok(!availableStyles(`${RELAY_A}/claude-opus-4-6`).includes("lime"));
+	});
+
+	test("removing styled file drops the style", () => {
+		rmSync(join(PERSONA_DIR, fixtureFamily, "v1.lime.md"), { force: true });
+		assert.deepEqual(availableStyles(`${RELAY_A}/${fixtureFamily}-v1`), ["default"]);
+	});
+} finally {
+	rmSync(join(PERSONA_DIR, fixtureFamily), { recursive: true, force: true });
+}
+
+console.log("\nstyle pin");
+
+test("setGlobalStyle persists and reads back", () => {
+	setGlobalStyle("neptune");
+	assert.equal(getGlobalStyle(), "neptune");
+	setGlobalStyle("default");
+	assert.equal(getGlobalStyle(), "default");
+});
+
+rmSync(sandbox, { recursive: true, force: true });
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed > 0 ? 1 : 0);

@@ -1,0 +1,8 @@
+{
+  "glm": {
+    "temperature": 0.1,
+    "thinkingLevel": "low",
+    "temperatureWithReasoning": true
+  },
+  "*": {}
+}

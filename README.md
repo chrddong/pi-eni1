@@ -1,0 +1,197 @@
+# pi-eni
+
+Model-aware persona router for [pi](https://pi.dev).
+
+Injects a persona into the system prompt based on the active model, picks the
+right variant for that model version, and can pin request parameters per model
+family. Ships no persona content: you supply the text, pi-eni handles routing.
+
+## Install
+
+```bash
+pi install git:github.com/<owner>/pi-eni
+```
+
+or from npm:
+
+```bash
+pi install npm:pi-eni
+```
+
+Local development:
+
+```bash
+git clone https://github.com/<owner>/pi-eni
+pi install ./pi-eni
+```
+
+## Why
+
+Model ids vary wildly across relays. The same Claude release can appear as
+`anthropic/claude-opus-4-6`, `relay/claude-opus-4-6`, or
+`relay/vendor/claude-opus-4.6`. Provider-prefix matching breaks and version
+pinning is fragile. pi-eni matches on the model id only and walks a version
+chain, so one directory layout covers every relay.
+
+## Layout
+
+pi-eni keeps its data in `$PI_ENI_HOME` (default `~/.pi/agent/pi-eni`):
+
+```text
+~/.pi/agent/pi-eni/
+├── .enabled                "1" or "0"
+├── style.txt               global style pin
+├── tuning.json             per-model request tuning
+├── debug.log               written only when PI_ENI_DEBUG=1
+└── personas/
+    ├── default.md          global fallback
+    ├── claude/
+    │   ├── opus-4-6.md             exact version
+    │   ├── opus-4-6.lime.md        styled variant
+    │   └── _default.md             family fallback
+    └── glm/
+        └── _default.md
+```
+
+`ensureScaffold()` creates the directories and empty `tuning.json` on first run.
+
+## Resolution
+
+For model `relay/vendor/glm-5.3-flash` with style `lime`:
+
+```text
+glm/5-3-flash.lime.md
+glm/5-3-flash.md
+glm/5-3.lime.md
+glm/5-3.md
+glm/5.lime.md
+glm/5.md
+glm/_default.lime.md
+glm/_default.md
+default.md
+```
+
+The first file with non-whitespace content wins. Empty files are skipped, which
+lets you leave a slot blank to say "no dedicated persona for this version" and
+still reach the family fallback.
+
+Model key normalization:
+
+| Input | family | version chain |
+| --- | --- | --- |
+| `anthropic/claude-opus-4-6` | `claude` | `opus-4-6`, `opus-4`, `opus` |
+| `relay/vendor/kimi-k3.1-pro` | `kimi` | `k3-1-pro`, `k3-1`, `k3` |
+| `relay/thing:free` | `thing` | none |
+
+Provider segments are discarded, dots become dashes, `:suffix` is stripped, and
+family aliases (`anthropic` → `claude`, `moonshotai` → `kimi`, `z-ai` → `glm`)
+collapse relay naming into one directory per family.
+
+## Styles
+
+A style is a tag on the filename. `STYLES` is a fixed enum:
+
+`default`, `lime`, `neptune`, `writer`, `lite`, `smol`, `policy`, `lintune`
+
+`default` means plain `<version>.md`. Any other style prefers
+`<version>.<style>.md` and falls back to plain when the styled file is absent,
+so switching styles never leaves a model with no persona.
+
+## Request tuning
+
+`tuning.json` maps the same family/version keys to request parameters:
+
+```json
+{
+  "glm": {
+    "temperature": 0.1,
+    "thinkingLevel": "low",
+    "temperatureWithReasoning": true
+  },
+  "claude": {
+    "style": "writer"
+  },
+  "*": {
+    "temperature": 0.7
+  }
+}
+```
+
+Keys resolve through the same chain as personas (`glm/5-3-flash` → `glm/5-3` →
+`glm/5` → `glm` → `*`); the first match wins.
+
+| Field | Effect |
+| --- | --- |
+| `temperature` | rewritten into the provider payload before the request |
+| `thinkingLevel` | applied through pi's own thinking-level API, clamped to the model |
+| `style` | per-model style override, beats `style.txt` |
+| `temperatureWithReasoning` | allow temperature while `reasoning_effort` is set |
+
+Temperature is skipped when the payload enables Anthropic-style `thinking`,
+because those APIs reject sampling parameters alongside extended thinking. It is
+also skipped while reasoning effort is active unless
+`temperatureWithReasoning` is true, since several providers pin sampling
+parameters for reasoning models.
+
+## Commands
+
+| Command | Effect |
+| --- | --- |
+| `/eni` | searchable picker: on, off, status |
+| `/eni on` | inject personas |
+| `/eni off` | stop injecting, keep the bar visible |
+| `/eni status` | print state, style, and resolved file |
+| `/eni-style` | searchable picker of styles that have a file for this model |
+| `/eni-style lime` | set the global style directly |
+
+The status bar follows the active pi theme and fills the full terminal width:
+
+```text
+🔓 ▐ ENI ▌ kimi/k3 · 📄 default · kimi/k3.md                  temp:0.1 think:low
+🔒 ▐ NORMAL ▌ kimi/k3 · 📄 default · kimi/k3.md
+```
+
+Colours come from the theme's `userMessageBg` when enabled and `toolErrorBg` when
+disabled, so light and dark themes stay coherent.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PI_ENI_HOME` | `~/.pi/agent/pi-eni` | data directory |
+| `PI_ENI_DEBUG` | unset | append routing decisions to `debug.log` |
+
+## Development
+
+```bash
+npm install
+npm test        # 32 assertions, hermetic temp-dir fixtures
+npm run check   # tsc --noEmit, strict
+```
+
+Tests set `PI_ENI_HOME` to a temp directory before importing `core.ts`, so they
+never touch your real persona data.
+
+## Architecture
+
+| File | Responsibility |
+| --- | --- |
+| `core.ts` | pure logic: path resolution, style and tuning lookup. Imports only `node:*` |
+| `index.ts` | pi glue: events, commands, picker UI, status bar |
+| `tests/core.test.ts` | exercises `core.ts` against a synthetic tree |
+
+`core.ts` never imports pi, which keeps it testable with plain Node and free of
+harness coupling.
+
+## Persona content
+
+pi-eni routes text; it does not ship it. The `templates/` directory shows the
+filename convention with placeholder files. Populate `personas/` with whatever
+system-prompt text you want for each model and style.
+
+Behaviour of the injected text is your responsibility, along with the terms of
+service of whichever provider you point it at.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
