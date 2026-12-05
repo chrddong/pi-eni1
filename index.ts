@@ -29,6 +29,7 @@ import {
 	setEnabled,
 	setGlobalStyle,
 	type Style,
+	type ThinkingLevel,
 	type Tuning,
 } from "./core.js";
 
@@ -63,7 +64,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isBooleanChoice(value: string): value is BooleanChoice {
-	return (BOOLEAN_CHOICES as readonly string[]).includes(value);
+	return BOOLEAN_CHOICES.some((choice) => choice === value);
 }
 
 function debugLog(entry: Readonly<Record<string, unknown>>): void {
@@ -359,6 +360,20 @@ function thinkingEnabled(payload: Record<string, unknown>): boolean {
 
 export default function piEni(pi: ExtensionAPI): void {
 	let cachedModelKey: string | null = null;
+	let restoreThinking: ThinkingLevel | null = null;
+
+	function applyThinkingPin(desired: ThinkingLevel): void {
+		const current = pi.getThinkingLevel();
+		if (current === desired) return;
+		if (restoreThinking === null) restoreThinking = current;
+		pi.setThinkingLevel(desired);
+	}
+
+	function releaseThinkingPin(): void {
+		if (restoreThinking === null) return;
+		pi.setThinkingLevel(restoreThinking);
+		restoreThinking = null;
+	}
 
 	function syncStatus(ctx: ExtensionContext): void {
 		refreshStatus(ctx, isEnabled());
@@ -378,6 +393,7 @@ export default function piEni(pi: ExtensionAPI): void {
 			}));
 		},
 		handler: async (args, ctx) => {
+			ensureScaffold();
 			const key = modelKey(ctx);
 			cachedModelKey = key;
 			const arg = args.trim().toLowerCase();
@@ -422,6 +438,7 @@ export default function piEni(pi: ExtensionAPI): void {
 			return matches.map((choice) => ({ value: choice, label: choice }));
 		},
 		handler: async (args, ctx) => {
+			ensureScaffold();
 			const key = modelKey(ctx);
 			cachedModelKey = key;
 			const arg = args.trim().toLowerCase();
@@ -473,6 +490,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	pi.on("before_agent_start", (event, ctx) => {
 		if (!isEnabled()) {
 			delete event.systemPromptOptions.sections["persona"];
+			releaseThinkingPin();
 			return;
 		}
 
@@ -500,10 +518,14 @@ export default function piEni(pi: ExtensionAPI): void {
 		}
 
 		const tuned = resolveTuning(key);
-		if (tuned?.tuning.thinkingLevel === undefined) return;
-		if (pi.getThinkingLevel() === tuned.tuning.thinkingLevel) return;
-		pi.setThinkingLevel(tuned.tuning.thinkingLevel);
-		debugLog({ kind: "thinking", key, match: tuned.name, level: tuned.tuning.thinkingLevel });
+		const desired = tuned?.tuning.thinkingLevel;
+		if (desired === undefined) {
+			releaseThinkingPin();
+			return;
+		}
+		if (pi.getThinkingLevel() === desired) return;
+		applyThinkingPin(desired);
+		debugLog({ kind: "thinking", key, match: tuned?.name ?? "", level: desired });
 	});
 
 	pi.on("before_provider_request", (event, ctx) => {
@@ -548,5 +570,6 @@ export default function piEni(pi: ExtensionAPI): void {
 
 	pi.on("session_shutdown", () => {
 		cachedModelKey = null;
+		restoreThinking = null;
 	});
 }

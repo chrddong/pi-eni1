@@ -127,6 +127,11 @@ Keys resolve through the same chain as personas (`glm/5-3-flash` â†’ `glm/5-3` â
 | `style` | per-model style override, beats `style.txt` |
 | `temperatureWithReasoning` | allow temperature while `reasoning_effort` is set |
 
+`thinkingLevel` is a pin, not a permanent override. pi-eni records the level that
+was active before the first pin in the session and restores it when injection is
+switched off with `/eni off`, when the model no longer has a tuning entry, or when
+the session shuts down.
+
 Temperature is skipped when the payload enables Anthropic-style `thinking`,
 because those APIs reject sampling parameters alongside extended thinking. It is
 also skipped while reasoning effort is active unless

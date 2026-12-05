@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const AGENT_DIR = join(homedir(), ".pi", "agent");
 export const ENI_HOME = process.env["PI_ENI_HOME"] ?? join(AGENT_DIR, "pi-eni");
@@ -63,7 +63,7 @@ const SEPARATORS = /\./g;
 const SUFFIX = /:.*$/;
 
 export function isStyle(value: string): value is Style {
-	return (STYLES as readonly string[]).includes(value);
+	return STYLES.some((style) => style === value);
 }
 
 export function parseModelKey(key: string): ParsedModelKey {
@@ -82,13 +82,49 @@ export function parseModelKey(key: string): ParsedModelKey {
 	return { family, versions };
 }
 
+type ContentState = {
+	mtimeMs: number;
+	size: number;
+	present: boolean;
+};
+
+const contentCache = new Map<string, ContentState>();
+
+export function resetContentCache(): void {
+	contentCache.clear();
+}
+
 export function hasContent(path: string): boolean {
-	if (!existsSync(path)) return false;
+	let stats: ReturnType<typeof statSync>;
 	try {
-		return readFileSync(path, "utf8").trim().length > 0;
+		stats = statSync(path);
 	} catch {
+		contentCache.delete(path);
 		return false;
 	}
+	if (!stats.isFile()) return false;
+
+	const cached = contentCache.get(path);
+	if (cached !== undefined && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
+		return cached.present;
+	}
+
+	let present = false;
+	if (stats.size > 0) {
+		try {
+			present = readFileSync(path, "utf8").trim().length > 0;
+		} catch {
+			present = false;
+		}
+	}
+
+	contentCache.set(path, { mtimeMs: stats.mtimeMs, size: stats.size, present });
+	return present;
+}
+
+function writeFileCreatingDirs(path: string, data: string): void {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, data, "utf8");
 }
 
 export function getGlobalStyle(): Style {
@@ -102,7 +138,7 @@ export function getGlobalStyle(): Style {
 }
 
 export function setGlobalStyle(style: Style): void {
-	writeFileSync(STYLE_FILE, `${style}\n`, "utf8");
+	writeFileCreatingDirs(STYLE_FILE, `${style}\n`);
 }
 
 export function isEnabled(): boolean {
@@ -114,7 +150,7 @@ export function isEnabled(): boolean {
 }
 
 export function setEnabled(on: boolean): void {
-	writeFileSync(ENABLED_FILE, on ? "1" : "0", "utf8");
+	writeFileCreatingDirs(ENABLED_FILE, on ? "1" : "0");
 }
 
 export function personaCandidates(key: string, style: Style = getGlobalStyle()): string[] {
@@ -207,5 +243,5 @@ export function resolveStyle(key: string): StyleResolution {
 export function ensureScaffold(): void {
 	mkdirSync(PERSONA_DIR, { recursive: true });
 	if (!existsSync(STYLE_FILE)) setGlobalStyle("default");
-	if (!existsSync(TUNING_FILE)) writeFileSync(TUNING_FILE, "{}\n", "utf8");
+	if (!existsSync(TUNING_FILE)) writeFileCreatingDirs(TUNING_FILE, "{}\n");
 }

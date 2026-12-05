@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,6 +18,7 @@ const {
 	matchPersonaFile,
 	parseModelKey,
 	personaCandidates,
+	resetContentCache,
 	resetTuningCache,
 	resolveStyle,
 	resolveTuning,
@@ -283,6 +284,78 @@ try {
 } finally {
 	rmSync(join(PERSONA_DIR, fixtureFamily), { recursive: true, force: true });
 }
+
+console.log("\nhasContent caching");
+
+test("caches a negative result for missing files", () => {
+	resetContentCache();
+	assert.equal(core.hasContent(join(PERSONA_DIR, "absent.md")), false);
+	assert.equal(core.hasContent(join(PERSONA_DIR, "absent.md")), false);
+});
+
+test("sees new content when a cached-missing file appears", () => {
+	resetContentCache();
+	const target = join(PERSONA_DIR, "late.md");
+	assert.equal(core.hasContent(target), false);
+	writeFileSync(target, "late persona\n", "utf8");
+	assert.equal(core.hasContent(target), true);
+	rmSync(target, { force: true });
+});
+
+test("sees content changes when file size shifts", () => {
+	resetContentCache();
+	const target = join(PERSONA_DIR, "grow.md");
+	writeFileSync(target, "a\n", "utf8");
+	assert.equal(core.hasContent(target), true);
+	writeFileSync(target, "a longer body\n", "utf8");
+	assert.equal(core.hasContent(target), true);
+	writeFileSync(target, "", "utf8");
+	assert.equal(core.hasContent(target), false);
+	rmSync(target, { force: true });
+});
+
+test("treats whitespace-only files as empty", () => {
+	resetContentCache();
+	const target = join(PERSONA_DIR, "blank.md");
+	writeFileSync(target, "   \n\t\n", "utf8");
+	assert.equal(core.hasContent(target), false);
+	rmSync(target, { force: true });
+});
+
+console.log("\nscaffold");
+
+test("recreates persona directory, style pin, and tuning file", () => {
+	const styleBackup = readFileSync(join(core.ENI_HOME, "style.txt"), "utf8");
+	const tuningBackup = readFileSync(join(core.ENI_HOME, "tuning.json"), "utf8");
+	rmSync(PERSONA_DIR, { recursive: true, force: true });
+	rmSync(join(core.ENI_HOME, "style.txt"), { force: true });
+	rmSync(join(core.ENI_HOME, "tuning.json"), { force: true });
+
+	ensureScaffold();
+
+	assert.equal(existsSync(PERSONA_DIR), true);
+	assert.equal(readFileSync(join(core.ENI_HOME, "style.txt"), "utf8").trim(), "default");
+	assert.equal(readFileSync(join(core.ENI_HOME, "tuning.json"), "utf8").trim(), "{}");
+
+	writeFileSync(join(core.ENI_HOME, "style.txt"), styleBackup, "utf8");
+	writeFileSync(join(core.ENI_HOME, "tuning.json"), tuningBackup, "utf8");
+	resetTuningCache();
+	resetContentCache();
+	writePersona("claude/opus-4-6.md", "claude opus 4-6 persona\n");
+	writePersona("claude/_default.md", "claude family persona\n");
+	writePersona("glm/5-3-flash.md", "glm 5-3-flash persona\n");
+	writePersona("kimi/k3.md", "kimi k3 persona\n");
+});
+
+test("writing settings recreates a deleted data directory", () => {
+	const stylePath = join(core.ENI_HOME, "style.txt");
+	rmSync(core.ENI_HOME, { recursive: true, force: true });
+	assert.equal(existsSync(core.ENI_HOME), false);
+	setGlobalStyle("lite");
+	assert.equal(existsSync(stylePath), true);
+	assert.equal(getGlobalStyle(), "lite");
+	setGlobalStyle("default");
+});
 
 console.log("\nstyle pin");
 
