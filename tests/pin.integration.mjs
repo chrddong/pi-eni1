@@ -52,7 +52,32 @@ fire("session_shutdown", { reason: "reload" });
 console.log("after reload shutdown:", state.level);
 console.log("applied sequence:", JSON.stringify(applied));
 
-const ok = state.level === "high" && applied.includes("low");
-console.log(ok ? "PASS: pin applied then restored on reload" : "FAIL");
+const reloadOk = state.level === "high" && applied.includes("low");
+console.log(reloadOk ? "PASS reload: pin applied then restored" : "FAIL reload");
+
+state.level = "high";
+applied.length = 0;
+fire("session_start", { reason: "startup" });
+event.systemPromptOptions.sections = {};
+fire("before_agent_start", event);
+console.log("manual test - pinned:", state.level);
+
+handlers.get("thinking_level_select").forEach((fn) => fn({ level: "max" }, ctx));
+state.level = "max";
+event.systemPromptOptions.sections = {};
+fire("before_agent_start", event);
+console.log("manual test - after user picked max:", state.level);
+
+const manualOk = state.level === "max";
+console.log(manualOk ? "PASS manual: user choice stickied, pin released" : "FAIL manual");
+
+handlers.get("model_select").forEach((fn) => fn({}, ctx));
+event.systemPromptOptions.sections = {};
+fire("before_agent_start", event);
+console.log("after model reselect:", state.level);
+const rearmOk = state.level === "low";
+console.log(rearmOk ? "PASS rearm: pin reapplies after model change" : "FAIL rearm");
+
+const ok = reloadOk && manualOk && rearmOk;
 rmSync(home, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);

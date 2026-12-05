@@ -385,6 +385,7 @@ function thinkingEnabled(payload: Record<string, unknown>): boolean {
 export default function piEni(pi: ExtensionAPI): void {
 	let cachedModelKey: string | null = null;
 	let pin: ThinkingPin | null = null;
+	let suppressedFor: string | null = null;
 
 	function setThinkingLevelSafe(level: ThinkingLevel): void {
 		try {
@@ -479,6 +480,7 @@ export default function piEni(pi: ExtensionAPI): void {
 
 			const apply = (enabled: boolean): void => {
 				setEnabled(enabled);
+				suppressedFor = null;
 				refreshStatus(ctx, { enabled, pin });
 				emitToggleNotice(ctx, enabled);
 			};
@@ -557,6 +559,7 @@ export default function piEni(pi: ExtensionAPI): void {
 			if (releaseThinkingPin()) syncStatus(ctx);
 			return;
 		}
+		if (suppressedFor === key) return;
 		if (applyThinkingPin(desired)) syncStatus(ctx);
 		debugLog({ kind: "thinking", key, match: tuned?.name ?? "", level: desired });
 	});
@@ -591,8 +594,18 @@ export default function piEni(pi: ExtensionAPI): void {
 		return { ...payload, temperature };
 	});
 
+	pi.on("thinking_level_select", (event, ctx) => {
+		if (pin === null) return;
+		if (event.level === pin.applied) return;
+		pin = null;
+		suppressedFor = modelKey(ctx);
+		syncStatus(ctx);
+		debugLog({ kind: "thinking-release", reason: "manual", level: event.level });
+	});
+
 	pi.on("model_select", (_event, ctx) => {
 		cachedModelKey = modelKey(ctx);
+		suppressedFor = null;
 		syncStatus(ctx);
 	});
 

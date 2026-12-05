@@ -135,8 +135,16 @@ Keys resolve through the same chain as personas (`glm/5-3-flash` â†’ `glm/5-3` â
 `thinkingLevel` is a pin, not a permanent override. pi-eni records the level that
 was active before the first pin and restores it when injection is switched off
 with `/eni off`, when the model stops having a tuning entry, on `/reload`, and on
-session shutdown. While the pin is active the status bar renders that segment in
-warning colour; a configured-but-inactive level stays dim.
+session shutdown.
+
+A manual level change wins. If you pick a level yourself through `/thinking`, a
+keybinding, or `pi.setThinkingLevel()`, pi-eni notices that the active level no
+longer matches its pin, drops the pin, and leaves your choice alone for the rest
+of that model selection. Switching models or running `/eni on|off` re-arms the
+pin.
+
+While the pin is active the status bar renders that segment in warning colour; a
+configured-but-inactive level stays dim.
 
 Temperature is skipped when the payload enables Anthropic-style `thinking`,
 because those APIs reject sampling parameters alongside extended thinking. It is
