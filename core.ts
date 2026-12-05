@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -143,9 +143,10 @@ export function hasContent(path: string): boolean {
 	return present;
 }
 
-function writeFileCreatingDirs(path: string, data: string): void {
+function writeFileCreatingDirs(path: string, data: string | Buffer): void {
 	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, data, "utf8");
+	if (typeof data === "string") writeFileSync(path, data, "utf8");
+	else writeFileSync(path, data);
 }
 
 export function getGlobalStyle(): Style {
@@ -497,6 +498,94 @@ export function readPersonaSource(path: string): string | null {
 	} catch {
 		return null;
 	}
+}
+
+export type PackResult = { written: string[]; skipped: string[] };
+
+const PACK_PREFIXES = ["personas/", "skills/", "./"];
+
+function stripPackPrefix(name: string): string {
+	let value = name;
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const prefix of PACK_PREFIXES) {
+			if (value.toLowerCase().startsWith(prefix)) {
+				value = value.slice(prefix.length);
+				changed = true;
+			}
+		}
+	}
+	return value;
+}
+
+function safeRelative(name: string): string | null {
+	const normalized = stripPackPrefix(name.replace(/\\/g, "/"));
+	if (normalized.length === 0) return null;
+	if (normalized.startsWith("/")) return null;
+	if (normalized.includes("..")) return null;
+	if (!normalized.toLowerCase().endsWith(".md")) return null;
+	if (/(^|\/)SKILL\.md$/i.test(normalized)) return null;
+	return normalized;
+}
+
+export function extractPersonaPack(zipPath: string, targetDir: string = PERSONA_DIR): PackResult {
+	const result: PackResult = { written: [], skipped: [] };
+	let buffer: Buffer;
+	try {
+		buffer = readFileSync(zipPath);
+	} catch {
+		return result;
+	}
+
+	const root = targetDir.endsWith("/") ? targetDir : `${targetDir}/`;
+	for (const entry of readZipEntries(buffer)) {
+		const relativePath = safeRelative(entry.name);
+		if (relativePath === null) {
+			result.skipped.push(entry.name);
+			continue;
+		}
+		const destination = join(root, relativePath);
+		if (!destination.startsWith(root)) {
+			result.skipped.push(entry.name);
+			continue;
+		}
+		const data = readZipEntryData(buffer, entry);
+		if (data.length === 0) {
+			result.skipped.push(entry.name);
+			continue;
+		}
+		writeFileCreatingDirs(destination, data);
+		result.written.push(relativePath);
+	}
+
+	return result;
+}
+
+export function countPersonas(dir: string = PERSONA_DIR): number {
+	if (!existsSync(dir)) return 0;
+	let total = 0;
+	const walk = (current: string) => {
+		let names: string[];
+		try {
+			names = readdirSync(current);
+		} catch {
+			return;
+		}
+		for (const name of names) {
+			const path = join(current, name);
+			let stats: ReturnType<typeof statSync>;
+			try {
+				stats = statSync(path);
+			} catch {
+				continue;
+			}
+			if (stats.isDirectory()) walk(path);
+			else if (name.toLowerCase().endsWith(".md") && hasContent(path)) total += 1;
+		}
+	};
+	walk(dir);
+	return total;
 }
 
 export function writePersonaSlot(key: string, intent: IntentTag | undefined, body: string): string {

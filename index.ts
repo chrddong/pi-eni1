@@ -22,6 +22,8 @@ import {
 	classifyPrompt,
 	type IntentResult,
 	intentAvailable,
+	countPersonas,
+	extractPersonaPack,
 	readPersonaSource,
 	writePersonaSlot,
 	getMode,
@@ -544,9 +546,28 @@ export default function piEni(pi: ExtensionAPI): void {
 			}
 
 			const parts = args.trim().split(/\s+/).filter((part) => part.length > 0);
+
+			if (parts[0] === "--pack") {
+				const packPath = parts[1];
+				if (packPath === undefined) {
+					ctx.ui.notify("usage: /eni-import --pack <archive>", "warning");
+					return;
+				}
+				const pack = extractPersonaPack(packPath);
+				if (pack.written.length === 0) {
+					ctx.ui.notify(`no persona markdown found in ${packPath}`, "error");
+					return;
+				}
+				ctx.ui.notify(
+					`installed ${pack.written.length} persona file(s)\n${pack.written.slice(0, 5).join("\n")}${pack.written.length > 5 ? "\n..." : ""}`,
+					"info",
+				);
+				return;
+			}
+
 			const path = parts[0];
 			if (path === undefined) {
-				ctx.ui.notify("usage: /eni-import <file> [creative|technical]", "warning");
+				ctx.ui.notify("usage: /eni-import <file> [creative|technical] | --pack <archive>", "warning");
 				return;
 			}
 
@@ -735,6 +756,12 @@ export default function piEni(pi: ExtensionAPI): void {
 		activeIntent = undefined;
 		lastIntent = null;
 		injecting = getMode() === "on";
+		if (countPersonas() === 0) {
+			ctx.ui.notify(
+				`pi-eni: no personas found in ${PERSONA_DIR}\ninstall a pack with /eni-import --pack <archive> or set PI_ENI_PERSONAS`,
+				"warning",
+			);
+		}
 		syncStatus(ctx);
 	});
 

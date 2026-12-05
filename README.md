@@ -210,6 +210,7 @@ parameters for reasoning models.
 | `/eni-style` | searchable picker of styles that have a file for this model |
 | `/eni-style lime` | set the global style directly; warns if the current model has no such file |
 | `/eni-import <file> [creative\|technical]` | install a persona from a markdown file or a `.skill`/`.zip` package into this model's family slot |
+| `/eni-import --pack <archive>` | install a whole persona tree from an archive, one command |
 
 The status bar follows the active pi theme and fills the full terminal width. The
 chip reports both the mode and whether this turn is actually injecting (`AUTO +`
@@ -276,6 +277,32 @@ slot for the active model:
 `.skill` and `.zip` packages are read directly: pi-eni pulls `SKILL.md` out of the
 archive, so an Agent Skills package needs no manual unpacking. The command writes
 inside `personas/` only and refuses anything that resolves elsewhere.
+
+### Persona packs
+
+A pack is an archive holding a persona tree, published by whoever owns that
+content. Install it in one command:
+
+```text
+/eni-import --pack ./eni-pack.zip
+```
+
+Archive layout, with the `personas/` wrapper optional:
+
+```text
+personas/claude/opus-4-6.md
+personas/claude/_default.md
+personas/minimax/_default.creative.md
+personas/minimax/_default.technical.md
+```
+
+Every `.md` entry lands under the persona directory, so `auto` mode, styles, and
+intent slots resolve immediately with no mapping step. Entries that are absolute,
+contain `..`, or are not Markdown are skipped and reported, so an archive cannot
+write outside `personas/`.
+
+If a fresh install finds no personas at all, pi-eni says so once at startup and
+names both the directory it searched and the import command.
 
 Behaviour of the injected text is your responsibility, along with the terms of
 service of whichever provider you point it at.

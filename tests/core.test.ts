@@ -20,6 +20,8 @@ const {
 	parseModelKey,
 	personaCandidates,
 	classifyPrompt,
+	countPersonas,
+	extractPersonaPack,
 	intentAvailable,
 	readPersonaSource,
 	readSkillFromZip,
@@ -453,6 +455,92 @@ test("writes an un-suffixed slot without intent", () => {
 test("refuses to write outside the persona directory", () => {
 	const written = writePersonaSlot(`${RELAY_A}/..`, undefined, "x\n");
 	assert.ok(written.startsWith(PERSONA_DIR), written);
+});
+
+console.log("\npersona packs");
+
+function buildPackZip(entries: Record<string, string>): Buffer {
+	const locals: Buffer[] = [];
+	const centrals: Buffer[] = [];
+	let offset = 0;
+	for (const [name, body] of Object.entries(entries)) {
+		const data = Buffer.from(body, "utf8");
+		const nameBuf = Buffer.from(name, "utf8");
+		const local = Buffer.alloc(30);
+		local.writeUInt32LE(0x04034b50, 0);
+		local.writeUInt32LE(0, 14);
+		local.writeUInt32LE(data.length, 18);
+		local.writeUInt32LE(data.length, 22);
+		local.writeUInt16LE(nameBuf.length, 26);
+		const central = Buffer.alloc(46);
+		central.writeUInt32LE(0x02014b50, 0);
+		central.writeUInt32LE(0, 16);
+		central.writeUInt32LE(data.length, 20);
+		central.writeUInt32LE(data.length, 24);
+		central.writeUInt16LE(nameBuf.length, 28);
+		central.writeUInt32LE(offset, 42);
+		locals.push(local, nameBuf, data);
+		centrals.push(central, nameBuf);
+		offset += 30 + nameBuf.length + data.length;
+	}
+	const centralBuf = Buffer.concat(centrals);
+	const eocd = Buffer.alloc(22);
+	eocd.writeUInt32LE(0x06054b50, 0);
+	eocd.writeUInt16LE(Object.keys(entries).length, 8);
+	eocd.writeUInt16LE(Object.keys(entries).length, 10);
+	eocd.writeUInt32LE(centralBuf.length, 12);
+	eocd.writeUInt32LE(offset, 16);
+	return Buffer.concat([...locals, centralBuf, eocd]);
+}
+
+test("installs a whole persona tree from an archive", () => {
+	const zipPath = join(core.ENI_HOME, "tree.zip");
+	writeFileSync(
+		zipPath,
+		buildPackZip({
+			"personas/packfamily/v1.md": "pack family persona\n",
+			"personas/packfamily/_default.creative.md": "pack creative\n",
+			"personas/packfamily/_default.technical.md": "pack technical\n",
+		}),
+	);
+	const before = countPersonas();
+	const pack = extractPersonaPack(zipPath);
+	assert.deepEqual(pack.written.sort(), [
+		"packfamily/_default.creative.md",
+		"packfamily/_default.technical.md",
+		"packfamily/v1.md",
+	]);
+	assert.deepEqual(pack.skipped, []);
+	assert.equal(countPersonas(), before + 3);
+	assert.ok(matchPersonaFile(`${RELAY_A}/packfamily-v1`, "default", "technical")?.endsWith("packfamily/_default.technical.md"));
+	rmSync(zipPath, { force: true });
+});
+
+test("rejects archive entries that escape the persona directory", () => {
+	const zipPath = join(core.ENI_HOME, "slip.zip");
+	writeFileSync(
+		zipPath,
+		buildPackZip({
+			"packslip/v1.md": "safe\n",
+			"../escape.md": "nope\n",
+			"/absolute.md": "nope\n",
+			"packslip/deep/../../escape2.md": "nope\n",
+			"packslip/notes.txt": "ignored\n",
+		}),
+	);
+	const pack = extractPersonaPack(zipPath);
+	assert.deepEqual(pack.written, ["packslip/v1.md"]);
+	assert.equal(pack.skipped.length, 4);
+	assert.equal(existsSync(join(core.ENI_HOME, "escape.md")), false);
+	assert.equal(existsSync(join(core.ENI_HOME, "..", "escape.md")), false);
+	rmSync(zipPath, { force: true });
+});
+
+test("counts only non-empty markdown files", () => {
+	const before = countPersonas();
+	writePersona("countfamily/v1.md", "counted\n");
+	writePersona("countfamily/v2.md", "");
+	assert.equal(countPersonas(), before + 1);
 });
 
 console.log("\nhasContent caching");
