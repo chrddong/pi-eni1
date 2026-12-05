@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 const sandbox = mkdtempSync(join(tmpdir(), "pi-eni-test-"));
 process.env["PI_ENI_HOME"] = sandbox;
+process.env["PI_ENI_PERSONAS"] = `${sandbox}/personas`;
 
 const core = await import("../core.ts");
 

@@ -1,10 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const AGENT_DIR = join(homedir(), ".pi", "agent");
 export const ENI_HOME = process.env["PI_ENI_HOME"] ?? join(AGENT_DIR, "pi-eni");
-export const PERSONA_DIR = join(ENI_HOME, "personas");
+export const PKG_DIR = dirname(fileURLToPath(import.meta.url));
+export const BUNDLED_PERSONA_DIR = join(PKG_DIR, "personas");
+export const PERSONA_DIR =
+	process.env["PI_ENI_PERSONAS"] ??
+	(existsSync(BUNDLED_PERSONA_DIR) ? BUNDLED_PERSONA_DIR : join(ENI_HOME, "personas"));
 export const TUNING_FILE = join(ENI_HOME, "tuning.json");
 export const STYLE_FILE = join(ENI_HOME, "style.txt");
 export const ENABLED_FILE = join(ENI_HOME, ".enabled");

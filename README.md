@@ -55,6 +55,19 @@ pi-eni keeps its data in `$PI_ENI_HOME` (default `~/.pi/agent/pi-eni`):
 
 `ensureScaffold()` creates the directories and empty `tuning.json` on first run.
 
+Persona lookup honours three locations, in order:
+
+| Source | Path |
+| --- | --- |
+| `PI_ENI_PERSONAS` | explicit override |
+| bundled | `<package>/personas` when the directory exists |
+| user data | `$PI_ENI_HOME/personas` (default `~/.pi/agent/pi-eni/personas`) |
+
+A package that ships a `personas/` directory therefore works with no setup step:
+install the package and the personas come with it. Config, mode, and tuning always
+stay in `$PI_ENI_HOME`, which keeps them writable when the package directory is
+read-only.
+
 ## Resolution
 
 For model `relay/vendor/glm-5.3-flash` with style `lime`:
@@ -216,7 +229,8 @@ disabled, so light and dark themes stay coherent.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PI_ENI_HOME` | `~/.pi/agent/pi-eni` | data directory |
+| `PI_ENI_HOME` | `~/.pi/agent/pi-eni` | config, mode, tuning, logs |
+| `PI_ENI_PERSONAS` | bundled dir if present, else `$PI_ENI_HOME/personas` | persona files |
 | `PI_ENI_DEBUG` | unset | append routing decisions to `debug.log` |
 
 ## Development

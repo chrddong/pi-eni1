@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 const home = mkdtempSync(join(tmpdir(), "pi-eni-pin-"));
 process.env.PI_ENI_HOME = home;
+process.env.PI_ENI_PERSONAS = `${home}/personas`;
 mkdirSync(join(home, "personas", "glm"), { recursive: true });
 writeFileSync(join(home, "personas", "glm", "5-3-flash.md"), "glm persona\n");
 writeFileSync(join(home, "tuning.json"), JSON.stringify({ glm: { temperature: 0.1, thinkingLevel: "low" } }));

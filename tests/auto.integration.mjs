@@ -5,6 +5,7 @@ import { createJiti } from "jiti";
 
 const home = mkdtempSync(join(tmpdir(), "pi-eni-auto-"));
 process.env.PI_ENI_HOME = home;
+process.env.PI_ENI_PERSONAS = `${home}/personas`;
 const p = join(home, "personas");
 mkdirSync(join(p, "minimax"), { recursive: true });
 mkdirSync(join(p, "claude"), { recursive: true });
