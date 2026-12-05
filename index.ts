@@ -333,7 +333,7 @@ function emitToggleNotice(ctx: ExtensionContext, enabled: boolean): void {
 
 function emitStatusNotice(ctx: ExtensionContext): void {
 	const key = modelKey(ctx);
-	const style = getGlobalStyle();
+	const style = key === null ? getGlobalStyle() : resolveStyle(key).style;
 	ctx.ui.notify(
 		[
 			`pi-eni ${isEnabled() ? "on" : "off"}`,
@@ -410,8 +410,7 @@ export default function piEni(pi: ExtensionAPI): void {
 					return;
 				}
 				if (key !== null && !availableStyles(key).includes(arg)) {
-					ctx.ui.notify(`no ${arg} persona for this model`, "warning");
-					return;
+					ctx.ui.notify(`no ${arg} persona for this model; pin set anyway`, "warning");
 				}
 				apply(arg);
 				return;
@@ -529,6 +528,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	});
 
 	pi.on("before_provider_request", (event, ctx) => {
+		if (!isEnabled()) return;
 		const key = modelKey(ctx);
 		if (key === null) return;
 

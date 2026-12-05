@@ -285,6 +285,33 @@ try {
 	rmSync(join(PERSONA_DIR, fixtureFamily), { recursive: true, force: true });
 }
 
+console.log("\nmodel key sanitization");
+
+test("rejects parent-directory segments", () => {
+	assert.deepEqual(parseModelKey("relay/.."), { family: "", versions: [] });
+	assert.deepEqual(parseModelKey("relay/."), { family: "", versions: [] });
+});
+
+test("strips path separators and shell metacharacters", () => {
+	assert.equal(parseModelKey("relay/a\\b").family, "ab");
+	assert.equal(parseModelKey("relay/a;b|c").family, "abc");
+	assert.equal(parseModelKey("relay/caf\u00e9").family, "caf");
+});
+
+test("never escapes the persona directory", () => {
+	const keys = ["relay/..", "relay/.", "relay/a\\b", "relay/..%2f..", "relay/x/../../y", "relay/"];
+	for (const key of keys) {
+		for (const candidate of personaCandidates(key, "default")) {
+			assert.ok(candidate.startsWith(PERSONA_DIR), `${key} escaped: ${candidate}`);
+		}
+	}
+});
+
+test("keeps valid family names untouched", () => {
+	assert.equal(parseModelKey("relay/glm-5.3-flash").family, "glm");
+	assert.deepEqual(parseModelKey("relay/glm-5.3-flash").versions, ["5-3-flash", "5-3", "5"]);
+});
+
 console.log("\nhasContent caching");
 
 test("caches a negative result for missing files", () => {

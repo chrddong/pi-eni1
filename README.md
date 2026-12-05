@@ -87,6 +87,11 @@ Provider segments are discarded, dots become dashes, `:suffix` is stripped, and
 family aliases (`anthropic` → `claude`, `moonshotai` → `kimi`, `z-ai` → `glm`)
 collapse relay naming into one directory per family.
 
+Every segment is reduced to `[a-z0-9_-]` before it becomes a path component, and
+segments that collapse to `.` or `..` are dropped. A model advertised by a relay
+as `..`, `a/b`, or `a;rm -rf b` therefore cannot reach a file outside
+`personas/`.
+
 ## Styles
 
 A style is a tag on the filename. `STYLES` is a fixed enum:
@@ -122,7 +127,7 @@ Keys resolve through the same chain as personas (`glm/5-3-flash` → `glm/5-3` �
 
 | Field | Effect |
 | --- | --- |
-| `temperature` | rewritten into the provider payload before the request |
+| `temperature` | rewritten into the provider payload before the request (ignored while pi-eni is off) |
 | `thinkingLevel` | applied through pi's own thinking-level API, clamped to the model |
 | `style` | per-model style override, beats `style.txt` |
 | `temperatureWithReasoning` | allow temperature while `reasoning_effort` is set |
@@ -147,7 +152,7 @@ parameters for reasoning models.
 | `/eni off` | stop injecting, keep the bar visible |
 | `/eni status` | print state, style, and resolved file |
 | `/eni-style` | searchable picker of styles that have a file for this model |
-| `/eni-style lime` | set the global style directly |
+| `/eni-style lime` | set the global style directly; warns if the current model has no such file |
 
 The status bar follows the active pi theme and fills the full terminal width:
 

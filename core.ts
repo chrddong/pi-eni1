@@ -61,6 +61,13 @@ export const FAMILY_ALIASES: Readonly<Record<string, string>> = {
 
 const SEPARATORS = /\./g;
 const SUFFIX = /:.*$/;
+const UNSAFE = /[^a-z0-9_-]/g;
+const RESERVED = new Set(["", ".", ".."]);
+
+function sanitizeSegment(value: string): string {
+	const cleaned = value.replace(UNSAFE, "");
+	return RESERVED.has(cleaned) ? "" : cleaned;
+}
 
 export function isStyle(value: string): value is Style {
 	return STYLES.some((style) => style === value);
@@ -71,11 +78,14 @@ export function parseModelKey(key: string): ParsedModelKey {
 	const last = (segments[segments.length - 1] ?? "").toLowerCase().replace(SUFFIX, "").replace(SEPARATORS, "-");
 	const dash = last.indexOf("-");
 	const rawFamily = dash === -1 ? last : last.slice(0, dash);
-	const family = FAMILY_ALIASES[rawFamily] ?? rawFamily;
+	const family = sanitizeSegment(FAMILY_ALIASES[rawFamily] ?? rawFamily);
+	if (family === "") return { family: "", versions: [] };
+
 	const versions: string[] = [];
 	let version = dash === -1 ? "" : last.slice(dash + 1);
 	while (version.length > 0) {
-		versions.push(version);
+		const safe = sanitizeSegment(version);
+		if (safe !== "") versions.push(safe);
 		const index = version.lastIndexOf("-");
 		version = index === -1 ? "" : version.slice(0, index);
 	}
@@ -234,8 +244,8 @@ export function resolveTuning(key: string): TuningMatch | null {
 export function resolveStyle(key: string): StyleResolution {
 	const tuned = resolveTuning(key);
 	const fromTuning = tuned?.tuning.style;
-	if (fromTuning !== undefined && isStyle(fromTuning)) {
-		return { style: fromTuning, source: `tuning:${tuned?.name ?? ""}` };
+	if (tuned !== null && fromTuning !== undefined && isStyle(fromTuning)) {
+		return { style: fromTuning, source: `tuning:${tuned.name}` };
 	}
 	return { style: getGlobalStyle(), source: "style.txt" };
 }
