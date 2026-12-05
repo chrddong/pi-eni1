@@ -213,7 +213,7 @@ disabled, so light and dark themes stay coherent.
 
 ```bash
 npm install
-npm test        # 42 core assertions + pin and auto routing integration runs
+npm test        # 49 core assertions + pin and auto routing integration runs
 npm run check   # tsc --noEmit, strict
 ```
 

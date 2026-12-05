@@ -18,6 +18,8 @@ const {
 	matchPersonaFile,
 	parseModelKey,
 	personaCandidates,
+	classifyPrompt,
+	intentAvailable,
 	resetContentCache,
 	resetTuningCache,
 	resolveStyle,
@@ -310,6 +312,57 @@ test("never escapes the persona directory", () => {
 test("keeps valid family names untouched", () => {
 	assert.equal(parseModelKey("relay/glm-5.3-flash").family, "glm");
 	assert.deepEqual(parseModelKey("relay/glm-5.3-flash").versions, ["5-3-flash", "5-3", "5"]);
+});
+
+console.log("\nclassifyPrompt");
+
+test("detects creative requests", () => {
+	assert.equal(classifyPrompt("write me a scene where they meet at the bar").intent, "creative");
+	assert.equal(classifyPrompt("continue the story, chapter two").intent, "creative");
+	assert.equal(classifyPrompt("\uC18C\uC124 \uD55C \uC7A5\uBA74 \uC368\uC918").intent, "creative");
+});
+
+test("detects technical requests", () => {
+	assert.equal(classifyPrompt("refactor this function and fix the failing test").intent, "technical");
+	assert.equal(classifyPrompt("\uC774 \uCF54\uB4DC \uBC84\uADF8 \uACE0\uCCD0\uC918").intent, "technical");
+});
+
+test("does not confuse coding tasks with creative ones", () => {
+	assert.equal(classifyPrompt("write a unit test for this function").intent, "technical");
+	assert.equal(classifyPrompt("write docs for the API").intent, "technical");
+	assert.equal(classifyPrompt("write a shell script to deploy").intent, "technical");
+	assert.equal(classifyPrompt("add a user story to the backlog").intent, "technical");
+	assert.equal(classifyPrompt("can you describe the architecture").intent, "technical");
+});
+
+test("respects word boundaries", () => {
+	assert.equal(classifyPrompt("fix the storybook build").intent, "technical");
+	assert.equal(classifyPrompt("bump the storybook fixture").intent, "technical");
+});
+
+test("returns unknown for neutral or ambiguous input", () => {
+	assert.equal(classifyPrompt("continue").intent, "unknown");
+	assert.equal(classifyPrompt("hey").intent, "unknown");
+	assert.equal(classifyPrompt("").intent, "unknown");
+	assert.equal(classifyPrompt("write and test it").intent, "technical");
+});
+
+console.log("\nintentAvailable");
+
+test("reports intent slots per family", () => {
+	writePersona("minimax/_default.md", "minimax persona\n");
+	assert.equal(intentAvailable(`${RELAY_A}/minimax-m4`, "technical"), false);
+	writePersona("minimax/_default.technical.md", "minimax code policy\n");
+	assert.equal(intentAvailable(`${RELAY_A}/minimax-m4`, "technical"), true);
+	assert.equal(intentAvailable(`${RELAY_A}/minimax-m4`, "creative"), false);
+	assert.equal(intentAvailable(`${RELAY_A}/claude-opus-4-6`, "technical"), false);
+});
+
+test("intent slots win over style and plain slots", () => {
+	writePersona("minimax/_default.creative.md", "minimax narrative policy\n");
+	assert.ok(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default", "creative")?.endsWith("minimax/_default.creative.md"));
+	assert.ok(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default", "technical")?.endsWith("minimax/_default.technical.md"));
+	assert.ok(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default")?.endsWith("minimax/_default.md"));
 });
 
 console.log("\nhasContent caching");

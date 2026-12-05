@@ -209,56 +209,92 @@ export function setEnabled(on: boolean): void {
 	setMode(on ? "on" : "off");
 }
 
-const CREATIVE_SIGNALS: readonly string[] = [
-	"write", "writing", "story", "stories", "scene", "prose", "chapter", "novel",
-	"narrative", "roleplay", "role-play", "rp", "fanfic", "fiction", "character",
-	"dialogue", "describe", "description", "erotica", "smut", "kink", "explicit",
-	"nsfw", "romance", "poem", "poetry", "lyrics", "script", "sequel", "prequel",
-	"소설", "글써", "써줘", "써 줘", "이어써", "이어 써", "묘사", "장면", "챕터",
-	"캐릭터", "대사", "야한", "19금", "성인", "창작", "스토리", "소설가", "시나리오",
+type Signal = { pattern: RegExp; weight: number };
+
+const STRONG_CREATIVE = [
+	"story", "stories", "scene", "scenes", "prose", "chapter", "novel", "narrative",
+	"roleplay", "role-play", "rp", "fanfic", "fiction", "erotica", "smut", "kink",
+	"explicit", "nsfw", "romance", "poem", "poetry", "lyrics", "sequel", "prequel",
+	"소설", "장면", "야한", "19금", "성인", "창작", "스토리", "소설가",
 ];
 
-const TECHNICAL_SIGNALS: readonly string[] = [
-	"refactor", "bug", "test", "tests", "compile", "compiler", "function", "class",
-	"regex", "api", "endpoint", "schema", "migration", "commit", "diff", "stack",
-	"trace", "stacktrace", "exception", "error", "lint", "typecheck", "typescript",
-	"python", "rust", "golang", "docker", "kubernetes", "ci", "deploy", "repo",
-	"repository", "dependency", "dependencies", "package.json", "npm", "pnpm",
+const WEAK_CREATIVE = [
+	"write", "writing", "wrote", "describe", "dialogue", "character", "characters",
+	"script", "plot", "voice", "tone", "mood",
+	"묘사", "대사", "캐릭터", "시나리오", "글써", "써줘", "써 줘", "이어써", "이어 써",
+];
+
+const STRONG_TECHNICAL = [
+	"refactor", "test", "tests", "testing", "compile", "compiler", "function",
+	"functions", "class", "regex", "api", "endpoint", "schema", "migration",
+	"commit", "diff", "stacktrace", "exception", "error", "errors", "lint",
+	"typecheck", "deploy", "docker", "kubernetes", "dependency", "dependencies",
+	"npm", "pnpm", "yarn", "backlog", "architecture", "endpoint", "query", "database",
+	"user story", "user stories", "acceptance criteria", "pull request",
 	"버그", "테스트", "함수", "클래스", "컴파일", "에러", "리팩터", "리팩토링",
-	"배포", "커밋", "디버그", "성능", "최적화", "코드", "구현", "수정", "빌드",
+	"배포", "커밋", "디버그", "성능", "최적화", "코드", "구현", "빌드",
 ];
 
-function countSignals(haystack: string, needles: readonly string[], hits: string[]): number {
+const WEAK_TECHNICAL = [
+	"build", "repo", "repository", "fixture", "fixtures", "storybook", "script",
+	"shell", "bash", "typescript", "python", "rust", "golang", "json", "yaml",
+	"수정", "작성", "문서",
+];
+
+const BOUNDARY = /^[a-z0-9]/;
+
+function escapePattern(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function compileSignals(terms: readonly string[], weight: number): Signal[] {
+	return terms.map((term) => ({
+		weight,
+		pattern: BOUNDARY.test(term)
+			? new RegExp(`(^|[^a-z0-9])${escapePattern(term)}([^a-z0-9]|$)`)
+			: new RegExp(escapePattern(term)),
+	}));
+}
+
+const SIGNALS: readonly Signal[] = [
+	...compileSignals(STRONG_CREATIVE, 2),
+	...compileSignals(WEAK_CREATIVE, 1),
+	...compileSignals(STRONG_TECHNICAL, 2),
+	...compileSignals(WEAK_TECHNICAL, 1),
+];
+
+const CREATIVE_SIGNALS = SIGNALS.slice(0, STRONG_CREATIVE.length + WEAK_CREATIVE.length);
+const TECHNICAL_SIGNALS = SIGNALS.slice(STRONG_CREATIVE.length + WEAK_CREATIVE.length);
+
+const MIN_CREATIVE_SCORE = 2;
+
+function scoreSignals(haystack: string, signals: readonly Signal[]): { score: number; hits: string[] } {
 	let score = 0;
-	for (const needle of needles) {
-		if (haystack.includes(needle)) {
-			score += 1;
-			if (hits.length < 8) hits.push(needle);
-		}
+	const hits: string[] = [];
+	for (const signal of signals) {
+		const match = signal.pattern.exec(haystack);
+		if (match === null) continue;
+		score += signal.weight;
+		if (hits.length < 8) hits.push(match[0].replace(/[^a-z0-9\uAC00-\uD7A3-]/gi, ""));
 	}
-	return score;
+	return { score, hits };
 }
 
 export function classifyPrompt(text: string): IntentResult {
 	const haystack = ` ${text.toLowerCase()} `;
-	const hits: string[] = [];
-	const creativeScore = countSignals(haystack, CREATIVE_SIGNALS, hits);
-	const technicalHits: string[] = [];
-	const technicalScore = countSignals(haystack, TECHNICAL_SIGNALS, technicalHits);
-	hits.push(...technicalHits);
+	const creative = scoreSignals(haystack, CREATIVE_SIGNALS);
+	const technical = scoreSignals(haystack, TECHNICAL_SIGNALS);
+	const hits = [...creative.hits, ...technical.hits];
+	const creativeScore = creative.score;
+	const technicalScore = technical.score;
 
-	if (creativeScore === 0 && technicalScore === 0) {
-		return { intent: "unknown", creativeScore, technicalScore, hits };
+	if (creativeScore > technicalScore && creativeScore >= MIN_CREATIVE_SCORE) {
+		return { intent: "creative", creativeScore, technicalScore, hits };
 	}
-	if (creativeScore === technicalScore) {
-		return { intent: "unknown", creativeScore, technicalScore, hits };
+	if (technicalScore > creativeScore) {
+		return { intent: "technical", creativeScore, technicalScore, hits };
 	}
-	return {
-		intent: creativeScore > technicalScore ? "creative" : "technical",
-		creativeScore,
-		technicalScore,
-		hits,
-	};
+	return { intent: "unknown", creativeScore, technicalScore, hits };
 }
 
 export function personaCandidates(

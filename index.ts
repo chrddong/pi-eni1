@@ -571,8 +571,8 @@ export default function piEni(pi: ExtensionAPI): void {
 
 		if (!injecting) {
 			delete event.systemPromptOptions.sections["persona"];
-			if (releaseThinkingPin()) syncStatus(ctx);
-			if (wasInjecting) syncStatus(ctx);
+			const released = releaseThinkingPin();
+			if (released || wasInjecting) syncStatus(ctx);
 			return;
 		}
 
@@ -601,12 +601,19 @@ export default function piEni(pi: ExtensionAPI): void {
 
 		const tuned = resolveTuning(key);
 		const desired = tuned?.tuning.thinkingLevel;
+		const activated = !wasInjecting;
+
 		if (desired === undefined) {
-			if (releaseThinkingPin()) syncStatus(ctx);
+			const released = releaseThinkingPin();
+			if (released || activated) syncStatus(ctx);
 			return;
 		}
-		if (suppressedFor === key) return;
-		if (applyThinkingPin(desired)) syncStatus(ctx);
+		if (suppressedFor === key) {
+			if (activated) syncStatus(ctx);
+			return;
+		}
+		const pinned = applyThinkingPin(desired);
+		if (pinned || activated) syncStatus(ctx);
 		debugLog({ kind: "thinking", key, match: tuned?.name ?? "", level: desired });
 	});
 
