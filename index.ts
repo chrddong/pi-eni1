@@ -55,6 +55,10 @@ type PickerItem = { value: string; label: string; hint: string };
 
 type PickerConfig = { title: string; items: readonly PickerItem[]; current: string };
 
+type ThinkingPin = { applied: ThinkingLevel; restore: ThinkingLevel };
+
+type StatusInput = { enabled: boolean; pin: ThinkingPin | null };
+
 type BooleanChoice = "on" | "off" | "status";
 
 const BOOLEAN_CHOICES: readonly BooleanChoice[] = ["on", "off", "status"];
@@ -85,12 +89,22 @@ function personaLabel(key: string, style: Style): string {
 	return file === null ? "none" : relative(PERSONA_DIR, file);
 }
 
-function tuningParts(tuning: Tuning | undefined): string[] {
-	const parts: string[] = [];
-	if (tuning === undefined) return parts;
-	if (tuning.temperature !== undefined) parts.push(`temp:${tuning.temperature}`);
-	if (tuning.thinkingLevel !== undefined) parts.push(`think:${tuning.thinkingLevel}`);
-	return parts;
+type StatusSegment = { text: string; active: boolean };
+
+function tuningSegments(
+	tuning: Tuning | undefined,
+	pin: ThinkingPin | null,
+	enabled: boolean,
+): StatusSegment[] {
+	const segments: StatusSegment[] = [];
+	if (tuning === undefined) return segments;
+	if (tuning.temperature !== undefined) {
+		segments.push({ text: `temp:${tuning.temperature}`, active: enabled });
+	}
+	if (tuning.thinkingLevel !== undefined) {
+		segments.push({ text: `think:${tuning.thinkingLevel}`, active: pin !== null });
+	}
+	return segments;
 }
 
 function termWidth(): number {
@@ -101,8 +115,9 @@ function termWidth(): number {
 	return FALLBACK_WIDTH;
 }
 
-function statusBar(ctx: ExtensionContext, enabled: boolean): string {
+function statusBar(ctx: ExtensionContext, input: StatusInput): string {
 	const theme = ctx.ui.theme;
+	const enabled = input.enabled;
 	const key = modelKey(ctx);
 
 	const baseBg = theme.colors[enabled ? "userMessageBg" : "toolErrorBg"];
@@ -130,7 +145,7 @@ function statusBar(ctx: ExtensionContext, enabled: boolean): string {
 	const style = resolution.style;
 	const name = personaLabel(key, style);
 	const tuned = resolveTuning(key);
-	const parts = tuningParts(tuned?.tuning);
+	const segments = tuningSegments(tuned?.tuning, input.pin, enabled);
 
 	const sep = theme.fg("dim", "\u00B7");
 	const icon = STYLE_EMOJI[style];
@@ -143,8 +158,16 @@ function statusBar(ctx: ExtensionContext, enabled: boolean): string {
 	const left = ` ${lock} ${caps} ${modelPart} ${sep} ${stylePart} ${sep} ${filePart} `;
 	const leftPlain = ` ${lock} \u2590 ${pillLabel} \u258C ${modelName} \u00B7 ${icon} ${style} \u00B7 ${name} `;
 
-	const rightPlain = parts.length > 0 ? `${parts.join(" ")} ` : "";
-	const right = parts.length > 0 ? theme.fg("dim", rightPlain) : "";
+	const rightPlain = segments.length > 0 ? `${segments.map((segment) => segment.text).join(" ")} ` : "";
+	const right =
+		segments.length > 0
+			? `${segments
+					.map((segment) => {
+						if (!segment.active) return theme.fg("dim", segment.text);
+						return theme.fg("warning", theme.bold(segment.text));
+					})
+					.join(" ")} `
+			: "";
 
 	const fill = Math.max(1, termWidth() - visibleWidth(leftPlain) - visibleWidth(rightPlain));
 
@@ -155,8 +178,8 @@ function statusBar(ctx: ExtensionContext, enabled: boolean): string {
 	);
 }
 
-function refreshStatus(ctx: ExtensionContext, enabled: boolean): void {
-	ctx.ui.setStatus("eni", statusBar(ctx, enabled));
+function refreshStatus(ctx: ExtensionContext, input: StatusInput): void {
+	ctx.ui.setStatus("eni", statusBar(ctx, input));
 }
 
 class Picker extends Container {
@@ -331,17 +354,18 @@ function emitToggleNotice(ctx: ExtensionContext, enabled: boolean): void {
 	ctx.ui.notify(enabled ? "pi-eni on" : "pi-eni off", "info");
 }
 
-function emitStatusNotice(ctx: ExtensionContext): void {
+function emitStatusNotice(ctx: ExtensionContext, input: StatusInput): void {
 	const key = modelKey(ctx);
 	const style = key === null ? getGlobalStyle() : resolveStyle(key).style;
-	ctx.ui.notify(
-		[
-			`pi-eni ${isEnabled() ? "on" : "off"}`,
-			`style ${style}`,
-			`file ${key === null ? "none" : personaLabel(key, style)}`,
-		].join("\n"),
-		"info",
-	);
+	const lines = [
+		`pi-eni ${input.enabled ? "on" : "off"}`,
+		`style ${style}`,
+		`file ${key === null ? "none" : personaLabel(key, style)}`,
+	];
+	if (input.pin !== null) {
+		lines.push(`thinking ${input.pin.applied} overriding ${input.pin.restore}`);
+	}
+	ctx.ui.notify(lines.join("\n"), "info");
 }
 
 function reasoningActive(payload: Record<string, unknown>): boolean {
@@ -360,23 +384,34 @@ function thinkingEnabled(payload: Record<string, unknown>): boolean {
 
 export default function piEni(pi: ExtensionAPI): void {
 	let cachedModelKey: string | null = null;
-	let restoreThinking: ThinkingLevel | null = null;
+	let pin: ThinkingPin | null = null;
 
-	function applyThinkingPin(desired: ThinkingLevel): void {
-		const current = pi.getThinkingLevel();
-		if (current === desired) return;
-		if (restoreThinking === null) restoreThinking = current;
-		pi.setThinkingLevel(desired);
+	function setThinkingLevelSafe(level: ThinkingLevel): void {
+		try {
+			pi.setThinkingLevel(level);
+		} catch {
+			return;
+		}
 	}
 
-	function releaseThinkingPin(): void {
-		if (restoreThinking === null) return;
-		pi.setThinkingLevel(restoreThinking);
-		restoreThinking = null;
+	function applyThinkingPin(desired: ThinkingLevel): boolean {
+		const current = pi.getThinkingLevel();
+		if (current === desired) return false;
+		pin = { applied: desired, restore: pin?.restore ?? current };
+		setThinkingLevelSafe(desired);
+		return true;
+	}
+
+	function releaseThinkingPin(): boolean {
+		if (pin === null) return false;
+		const restore = pin.restore;
+		pin = null;
+		setThinkingLevelSafe(restore);
+		return true;
 	}
 
 	function syncStatus(ctx: ExtensionContext): void {
-		refreshStatus(ctx, isEnabled());
+		refreshStatus(ctx, { enabled: isEnabled(), pin });
 	}
 
 	pi.registerCommand("eni-style", {
@@ -444,7 +479,7 @@ export default function piEni(pi: ExtensionAPI): void {
 
 			const apply = (enabled: boolean): void => {
 				setEnabled(enabled);
-				refreshStatus(ctx, enabled);
+				refreshStatus(ctx, { enabled, pin });
 				emitToggleNotice(ctx, enabled);
 			};
 
@@ -457,7 +492,7 @@ export default function piEni(pi: ExtensionAPI): void {
 				return;
 			}
 			if (arg === "status") {
-				emitStatusNotice(ctx);
+				emitStatusNotice(ctx, { enabled: isEnabled(), pin });
 				return;
 			}
 			if (arg.length > 0) {
@@ -479,7 +514,7 @@ export default function piEni(pi: ExtensionAPI): void {
 			if (picked === null) return;
 			if (!isBooleanChoice(picked)) return;
 			if (picked === "status") {
-				emitStatusNotice(ctx);
+				emitStatusNotice(ctx, { enabled: isEnabled(), pin });
 				return;
 			}
 			apply(picked === "on");
@@ -489,7 +524,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	pi.on("before_agent_start", (event, ctx) => {
 		if (!isEnabled()) {
 			delete event.systemPromptOptions.sections["persona"];
-			releaseThinkingPin();
+			if (releaseThinkingPin()) syncStatus(ctx);
 			return;
 		}
 
@@ -519,11 +554,10 @@ export default function piEni(pi: ExtensionAPI): void {
 		const tuned = resolveTuning(key);
 		const desired = tuned?.tuning.thinkingLevel;
 		if (desired === undefined) {
-			releaseThinkingPin();
+			if (releaseThinkingPin()) syncStatus(ctx);
 			return;
 		}
-		if (pi.getThinkingLevel() === desired) return;
-		applyThinkingPin(desired);
+		if (applyThinkingPin(desired)) syncStatus(ctx);
 		debugLog({ kind: "thinking", key, match: tuned?.name ?? "", level: desired });
 	});
 
@@ -569,7 +603,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_shutdown", () => {
+		releaseThinkingPin();
 		cachedModelKey = null;
-		restoreThinking = null;
 	});
 }

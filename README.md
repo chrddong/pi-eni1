@@ -133,9 +133,10 @@ Keys resolve through the same chain as personas (`glm/5-3-flash` → `glm/5-3` �
 | `temperatureWithReasoning` | allow temperature while `reasoning_effort` is set |
 
 `thinkingLevel` is a pin, not a permanent override. pi-eni records the level that
-was active before the first pin in the session and restores it when injection is
-switched off with `/eni off`, when the model no longer has a tuning entry, or when
-the session shuts down.
+was active before the first pin and restores it when injection is switched off
+with `/eni off`, when the model stops having a tuning entry, on `/reload`, and on
+session shutdown. While the pin is active the status bar renders that segment in
+warning colour; a configured-but-inactive level stays dim.
 
 Temperature is skipped when the payload enables Anthropic-style `thinking`,
 because those APIs reject sampling parameters alongside extended thinking. It is
@@ -175,12 +176,13 @@ disabled, so light and dark themes stay coherent.
 
 ```bash
 npm install
-npm test        # 32 assertions, hermetic temp-dir fixtures
+npm test        # 42 core assertions + a pin-lifecycle integration run
 npm run check   # tsc --noEmit, strict
 ```
 
-Tests set `PI_ENI_HOME` to a temp directory before importing `core.ts`, so they
-never touch your real persona data.
+Tests set `PI_ENI_HOME` to a temp directory before importing, so they never touch
+your real persona data. The integration test loads `index.ts` through jiti, the
+same loader pi uses, so the `.js` → `.ts` import mapping behaves identically.
 
 ## Architecture
 
@@ -189,6 +191,7 @@ never touch your real persona data.
 | `core.ts` | pure logic: path resolution, style and tuning lookup. Imports only `node:*` |
 | `index.ts` | pi glue: events, commands, picker UI, status bar |
 | `tests/core.test.ts` | exercises `core.ts` against a synthetic tree |
+| `tests/pin.integration.mjs` | drives the real extension with a mocked pi API to check pin apply/release |
 
 `core.ts` never imports pi, which keeps it testable with plain Node and free of
 harness coupling.
