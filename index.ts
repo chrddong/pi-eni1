@@ -20,6 +20,7 @@ import {
 	availableStyles,
 	ensureScaffold,
 	classifyPrompt,
+	type IntentResult,
 	intentAvailable,
 	getMode,
 	type Mode,
@@ -39,6 +40,10 @@ import {
 
 const NBSP = "\u00A0";
 const ZWSP = "\u200B";
+const PILL_ON = "ENI";
+const PILL_OFF = "NORMAL";
+const PILL_AUTO_ON = "AUTO ON";
+const PILL_AUTO_OFF = "AUTO OFF";
 const LOCK_ON = "\u{1F513}";
 const LOCK_OFF = "\u{1F512}";
 const FALLBACK_WIDTH = 80;
@@ -61,7 +66,12 @@ type PickerConfig = { title: string; items: readonly PickerItem[]; current: stri
 
 type ThinkingPin = { applied: ThinkingLevel; restore: ThinkingLevel };
 
-type StatusInput = { mode: Mode; injecting: boolean; pin: ThinkingPin | null };
+type StatusInput = {
+	mode: Mode;
+	injecting: boolean;
+	pin: ThinkingPin | null;
+	intent: IntentResult | null;
+};
 
 type ModeChoice = Mode | "status";
 
@@ -130,7 +140,8 @@ function statusBar(ctx: ExtensionContext, input: StatusInput): string {
 	const pillTone = input.mode === "auto" ? "warning" : enabled ? "accent" : "error";
 
 	const lock = enabled ? LOCK_ON : LOCK_OFF;
-	const pillLabel = input.mode === "auto" ? "AUTO" : enabled ? "ENI" : "NORMAL";
+	const pillLabel =
+		input.mode === "auto" ? (enabled ? PILL_AUTO_ON : PILL_AUTO_OFF) : enabled ? PILL_ON : PILL_OFF;
 
 	const badge = theme.style(` ${pillLabel} `, { bg: pillColor, fg: baseBg, bold: true });
 	const caps = `${theme.fg(pillTone, "\u2590")}${badge}${theme.fg(pillTone, "\u258C")}`;
@@ -394,6 +405,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	let creativeLatch = false;
 	let injecting = true;
 	let activeIntent: IntentTag | undefined;
+	let lastIntent: IntentResult | null = null;
 
 	type Decision = { inject: boolean; intent: IntentTag | undefined };
 
@@ -401,12 +413,13 @@ export default function piEni(pi: ExtensionAPI): void {
 		const mode = getMode();
 		if (mode === "on") return { inject: true, intent: undefined };
 		if (mode === "off") return { inject: false, intent: undefined };
-		if (creativeLatch) return { inject: true, intent: "creative" };
 		if (prompt === undefined) {
+			if (creativeLatch) return { inject: true, intent: "creative" };
 			return { inject: injecting, intent: activeIntent };
 		}
 
 		const result = classifyPrompt(prompt);
+		lastIntent = result;
 		debugLog({
 			kind: "auto",
 			intent: result.intent,
@@ -419,10 +432,15 @@ export default function piEni(pi: ExtensionAPI): void {
 			creativeLatch = true;
 			return { inject: true, intent: "creative" };
 		}
-		if (result.intent === "technical" && key !== null && intentAvailable(key, "technical")) {
-			return { inject: true, intent: "technical" };
+		if (result.intent === "technical") {
+			creativeLatch = false;
+			if (key !== null && intentAvailable(key, "technical")) {
+				return { inject: true, intent: "technical" };
+			}
+			return { inject: false, intent: undefined };
 		}
-		return { inject: false, intent: undefined };
+		if (creativeLatch) return { inject: true, intent: "creative" };
+		return { inject: injecting, intent: activeIntent };
 	}
 
 	function setThinkingLevelSafe(level: ThinkingLevel): void {
@@ -450,7 +468,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	}
 
 	function syncStatus(ctx: ExtensionContext): void {
-		refreshStatus(ctx, { mode: getMode(), injecting, pin });
+		refreshStatus(ctx, { mode: getMode(), injecting, pin, intent: lastIntent });
 	}
 
 	pi.registerCommand("eni-style", {
@@ -521,8 +539,9 @@ export default function piEni(pi: ExtensionAPI): void {
 				suppressedFor = null;
 				creativeLatch = false;
 				activeIntent = undefined;
-				injecting = mode !== "off";
-				refreshStatus(ctx, { mode, injecting, pin });
+				lastIntent = null;
+				injecting = mode === "on";
+				refreshStatus(ctx, { mode, injecting, pin, intent: lastIntent });
 				emitModeNotice(ctx, mode);
 			};
 
@@ -532,7 +551,7 @@ export default function piEni(pi: ExtensionAPI): void {
 					return;
 				}
 				if (arg === "status") {
-					emitStatusNotice(ctx, { mode: getMode(), injecting, pin });
+					emitStatusNotice(ctx, { mode: getMode(), injecting, pin, intent: lastIntent });
 					return;
 				}
 				apply(arg);
@@ -554,7 +573,7 @@ export default function piEni(pi: ExtensionAPI): void {
 			if (picked === null) return;
 			if (!isModeChoice(picked)) return;
 			if (picked === "status") {
-				emitStatusNotice(ctx, { mode: getMode(), injecting, pin });
+				emitStatusNotice(ctx, { mode: getMode(), injecting, pin, intent: lastIntent });
 				return;
 			}
 			apply(picked);
@@ -667,7 +686,8 @@ export default function piEni(pi: ExtensionAPI): void {
 		cachedModelKey = modelKey(ctx);
 		creativeLatch = false;
 		activeIntent = undefined;
-		injecting = getMode() !== "off";
+		lastIntent = null;
+		injecting = getMode() === "on";
 		syncStatus(ctx);
 	});
 

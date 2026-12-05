@@ -42,6 +42,9 @@ function turn(id, prompt) {
   return injected === undefined ? "(none)" : injected.trim();
 }
 
+writeFileSync(join(p, "minimax", "_default.technical.md"), "minimax CODE-POLICY\n");
+writeFileSync(join(home, "mode.txt"), "auto\n");
+
 const cases = [
   ["minimax creative", turn("relay/minimax-m4", "write me a scene"), "minimax ENI-POLICY"],
   ["minimax technical", turn("relay/minimax-m4", "refactor this function and fix the test"), "minimax CODE-POLICY"],

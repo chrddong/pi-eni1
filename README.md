@@ -105,13 +105,18 @@ Resolution with `intent=technical` and `style=lime`:
 
 ```text
 <version>.technical.md
+_default.technical.md
 <version>.lime.md
 <version>.md
-_default.technical.md
 _default.lime.md
 _default.md
 default.md
 ```
+
+Intent candidates are resolved before style and plain candidates. A family-level
+technical policy therefore wins over a version-specific narrative persona, which is
+what keeps coding turns free of persona voice on models that ship an engineering
+variant.
 
 In `auto` mode a technical prompt injects the technical slot when one exists for
 that model and skips injection otherwise, which keeps coding sessions free of
@@ -192,10 +197,13 @@ parameters for reasoning models.
 | `/eni-style` | searchable picker of styles that have a file for this model |
 | `/eni-style lime` | set the global style directly; warns if the current model has no such file |
 
-The status bar follows the active pi theme and fills the full terminal width:
+The status bar follows the active pi theme and fills the full terminal width. The
+chip reports both the mode and whether this turn is actually injecting:
 
 ```text
 🔓 ▐ ENI ▌ kimi/k3 · 📄 default · kimi/k3.md                  temp:0.1 think:low
+🔓 ▐ AUTO ON ▌ kimi/k3 · 📄 default · kimi/k3.md
+🔒 ▐ AUTO OFF ▌ kimi/k3 · 📄 default · kimi/k3.md
 🔒 ▐ NORMAL ▌ kimi/k3 · 📄 default · kimi/k3.md
 ```
 

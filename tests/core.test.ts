@@ -365,6 +365,23 @@ test("intent slots win over style and plain slots", () => {
 	assert.ok(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default")?.endsWith("minimax/_default.md"));
 });
 
+test("intent slot beats a version-specific plain file", () => {
+	writePersona("kimi/k3.md", "kimi narrative persona\n");
+	writePersona("kimi/_default.technical.md", "kimi code policy\n");
+	const technical = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default", "technical");
+	assert.ok(technical !== null && technical.endsWith("kimi/_default.technical.md"));
+	const creative = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default", "creative");
+	assert.ok(creative !== null && creative.endsWith("kimi/k3.md"));
+	const plain = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default");
+	assert.ok(plain !== null && plain.endsWith("kimi/k3.md"));
+});
+
+test("version intent slot beats family intent slot", () => {
+	writePersona("kimi/k3.technical.md", "kimi k3 code policy\n");
+	const technical = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default", "technical");
+	assert.ok(technical !== null && technical.endsWith("kimi/k3.technical.md"));
+});
+
 console.log("\nhasContent caching");
 
 test("caches a negative result for missing files", () => {

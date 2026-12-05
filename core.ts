@@ -307,12 +307,14 @@ export function personaCandidates(
 	const add = (path: string) => {
 		if (!out.includes(path)) out.push(path);
 	};
+	if (intent !== undefined) {
+		for (const version of versions) add(join(PERSONA_DIR, family, `${version}.${intent}.md`));
+		add(join(PERSONA_DIR, family, `_default.${intent}.md`));
+	}
 	for (const version of versions) {
-		if (intent !== undefined) add(join(PERSONA_DIR, family, `${version}.${intent}.md`));
 		if (style !== "default") add(join(PERSONA_DIR, family, `${version}.${style}.md`));
 		add(join(PERSONA_DIR, family, `${version}.md`));
 	}
-	if (intent !== undefined) add(join(PERSONA_DIR, family, `_default.${intent}.md`));
 	if (style !== "default") add(join(PERSONA_DIR, family, `_default.${style}.md`));
 	add(join(PERSONA_DIR, family, "_default.md"));
 	add(join(PERSONA_DIR, "default.md"));
