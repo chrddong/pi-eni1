@@ -21,21 +21,28 @@ import {
 
 import {
 	DEBUG_LOG,
+	LARGE_SPELL_TOKEN_THRESHOLD,
 	LOOKUP_SPELL_DIRS,
 	SPELL_DIR,
 	WRITE_SPELL_DIR,
 	STYLES,
+	applyTemperatureToPayload,
 	availableStyles,
+	describeContextDelivery,
 	ensureScaffold,
+	estimateSpellTokens,
 	classifyPrompt,
 	intentAvailable,
 	countSpells,
 	extractSpellPack,
+	modelTemperatureSkipReason,
 	readPersonaSource,
+	resolveTemperatureTarget,
 	writeSpellSlot,
 	getMode,
 	type Mode,
 	type IntentTag,
+	type ProviderModelInfo,
 	isStyle,
 	getGlobalStyle,
 	matchSpellFile,
@@ -95,9 +102,9 @@ type StatusInput = {
 	activeIntent: IntentTag | undefined;
 };
 
-type ModeChoice = Mode | "status";
+type ModeChoice = Mode | "status" | "inspect";
 
-const MODE_CHOICES: readonly ModeChoice[] = ["on", "off", "auto", "status"];
+const MODE_CHOICES: readonly ModeChoice[] = ["on", "off", "auto", "status", "inspect"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -150,6 +157,20 @@ function debugLog(entry: Readonly<Record<string, unknown>>): void {
 
 function modelKey(ctx: ExtensionContext): string | null {
 	return ctx.model === undefined ? null : `${ctx.model.provider}/${ctx.model.id}`;
+}
+
+function modelInfo(ctx: ExtensionContext): ProviderModelInfo | undefined {
+	if (ctx.model === undefined) return undefined;
+	const raw = ctx.model as unknown as Record<string, unknown>;
+	return {
+		provider: ctx.model.provider,
+		id: ctx.model.id,
+		...(typeof raw["api"] === "string" ? { api: raw["api"] } : {}),
+		...(typeof raw["contextWindow"] === "number" && raw["contextWindow"] > 0
+			? { contextWindow: raw["contextWindow"] }
+			: {}),
+		...(isRecord(raw["compat"]) ? { compat: raw["compat"] } : {}),
+	};
 }
 
 // Hosts on an older extension API (omo) send before_agent_start without
@@ -553,23 +574,95 @@ function emitStatusNotice(ctx: ExtensionContext, input: StatusInput): void {
 	ctx.ui.notify(lines.join("\n"), "info");
 }
 
-function reasoningActive(payload: Record<string, unknown>): boolean {
-	const effort = payload["reasoning_effort"];
-	if (typeof effort === "string" && effort !== "none") return true;
-	const reasoning = payload["reasoning"];
-	if (reasoning === true) return true;
-	if (!isRecord(reasoning)) return false;
-	if (reasoning["enabled"] === true) return true;
-	const maxTokens = reasoning["max_tokens"];
-	if (typeof maxTokens === "number" && maxTokens > 0) return true;
-	const nested = reasoning["effort"];
-	return typeof nested === "string" && nested !== "none";
+function formatTokenSummary(tokens: number, contextWindow: number | undefined): string {
+	const formatted = tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens);
+	if (contextWindow === undefined || contextWindow <= 0) return `~${formatted} tok`;
+	const pct = ((tokens / contextWindow) * 100).toFixed(1);
+	const win = contextWindow >= 1000 ? `${Math.round(contextWindow / 1000)}k` : String(contextWindow);
+	return `~${formatted} tok (${pct}% of ${win})`;
 }
 
-function thinkingEnabled(payload: Record<string, unknown>): boolean {
-	const thinking = payload["thinking"];
-	if (!isRecord(thinking)) return false;
-	return thinking["type"] === "enabled" || thinking["type"] === "adaptive";
+function emitInspectNotice(
+	ctx: ExtensionContext,
+	input: StatusInput,
+	injectionPath: "sections" | "override" | null,
+): void {
+	const key = modelKey(ctx);
+	const info = modelInfo(ctx);
+	const lines: string[] = [`pi-eni ${input.mode} (${input.injecting ? "injecting" : "idle"})`];
+	let warn = false;
+
+	if (key === null) {
+		lines.push("model none");
+		lines.push(`context ${describeContextDelivery(undefined, injectionPath)}`);
+		ctx.ui.notify(lines.join("\n"), "info");
+		return;
+	}
+
+	const apiSuffix = info?.api !== undefined ? ` (api: ${info.api})` : "";
+	lines.push(`model ${key}${apiSuffix}`);
+
+	const resolvedStyle = resolveStyle(key);
+	const intentSuffix = input.activeIntent !== undefined ? `, intent: ${input.activeIntent}` : "";
+	lines.push(`style ${resolvedStyle.style} (${resolvedStyle.source}${intentSuffix})`);
+
+	const file = matchSpellFile(key, resolvedStyle.style, input.activeIntent);
+	if (file === null) {
+		lines.push("file none");
+	} else {
+		const text = readSpellText(file);
+		const tokens = estimateSpellTokens(text);
+		const largeTag = tokens >= LARGE_SPELL_TOKEN_THRESHOLD ? ", large spell" : "";
+		if (tokens >= LARGE_SPELL_TOKEN_THRESHOLD) warn = true;
+		lines.push(
+			`file ${relativeToSpellRoot(file)} (${formatTokenSummary(tokens, info?.contextWindow)}${largeTag})`,
+		);
+	}
+
+	lines.push(`context ${describeContextDelivery(info, injectionPath)}`);
+
+	const tuned = resolveTuning(key);
+	const temperature = tuned?.tuning.temperature;
+	if (temperature === undefined) {
+		lines.push("temperature none");
+	} else if (!input.injecting) {
+		lines.push(`temperature ${temperature} (inactive: not injecting)`);
+	} else {
+		const skipReason = modelTemperatureSkipReason(info);
+		const isGoogleApi = info?.api === "google-generative-ai" || info?.api === "google-vertex";
+		const activePin = input.pin !== null && input.pin.applied !== "off" ? input.pin.applied : null;
+		const blockedByPin =
+			activePin !== null &&
+			!isGoogleApi &&
+			(info?.api === "anthropic-messages" || tuned?.tuning.temperatureWithReasoning !== true);
+		if (skipReason !== null) {
+			warn = true;
+			lines.push(`temperature ${temperature} (skipped: ${skipReason})`);
+		} else if (blockedByPin) {
+			warn = true;
+			lines.push(`temperature ${temperature} (skipped while thinking:${activePin} is active)`);
+		} else {
+			const target =
+				info?.api === undefined
+					? "payload-dependent (detected at request time)"
+					: resolveTemperatureTarget(undefined, info);
+			lines.push(`temperature ${temperature} -> ${target}`);
+		}
+	}
+
+	if (input.pin !== null) {
+		lines.push(
+			input.pin.applied === input.pin.restore
+				? `thinking ${input.pin.applied} (already active)`
+				: `thinking ${input.pin.applied} overriding ${input.pin.restore}`,
+		);
+	} else if (tuned?.tuning.thinkingLevel !== undefined) {
+		lines.push(`thinking ${tuned.tuning.thinkingLevel} (configured, inactive)`);
+	} else {
+		lines.push("thinking none");
+	}
+
+	ctx.ui.notify(lines.join("\n"), warn ? "warning" : "info");
 }
 
 export default function piEni(pi: ExtensionAPI): void {
@@ -580,6 +673,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	let creativeLatch = false;
 	let injecting = true;
 	let activeIntent: IntentTag | undefined;
+	let injectionPath: "sections" | "override" | null = null;
 
 	type Decision = { inject: boolean; intent: IntentTag | undefined };
 
@@ -833,11 +927,15 @@ export default function piEni(pi: ExtensionAPI): void {
 
 			if (arg.length > 0) {
 				if (!isModeChoice(arg)) {
-					ctx.ui.notify("usage: /eni [on|off|auto|status]", "warning");
+					ctx.ui.notify("usage: /eni [on|off|auto|status|inspect]", "warning");
 					return;
 				}
 				if (arg === "status") {
 					emitStatusNotice(ctx, { mode: getMode(), injecting, pin, activeIntent });
+					return;
+				}
+				if (arg === "inspect") {
+					emitInspectNotice(ctx, { mode: getMode(), injecting, pin, activeIntent }, injectionPath);
 					return;
 				}
 				apply(arg);
@@ -847,8 +945,9 @@ export default function piEni(pi: ExtensionAPI): void {
 			const items: PickerItem[] = [
 				{ value: "on", label: "on", hint: "always inject" },
 				{ value: "off", label: "off", hint: "never inject" },
-				{ value: "auto", label: "auto", hint: "only for creative prompts" },
+				{ value: "auto", label: "auto", hint: "creative or technical slot" },
 				{ value: "status", label: "status", hint: "show current state" },
+				{ value: "inspect", label: "inspect", hint: "show context, cache & tuning details" },
 			];
 
 			const picked = await showPicker(ctx, {
@@ -860,6 +959,10 @@ export default function piEni(pi: ExtensionAPI): void {
 			if (!isModeChoice(picked)) return;
 			if (picked === "status") {
 				emitStatusNotice(ctx, { mode: getMode(), injecting, pin, activeIntent });
+				return;
+			}
+			if (picked === "inspect") {
+				emitInspectNotice(ctx, { mode: getMode(), injecting, pin, activeIntent }, injectionPath);
 				return;
 			}
 			apply(picked);
@@ -894,6 +997,7 @@ export default function piEni(pi: ExtensionAPI): void {
 			if (isPreviewEvent(event)) return previewPrompt(event, ctx);
 			const key = modelKey(ctx);
 			const sections = promptSections(event);
+			injectionPath = sections !== undefined ? "sections" : "override";
 			const decision = decide(userPrompt(event), key);
 			injecting = decision.inject;
 			activeIntent = decision.intent;
@@ -962,24 +1066,32 @@ export default function piEni(pi: ExtensionAPI): void {
 		if (temperature === undefined) return;
 		if (!isRecord(event.payload)) return;
 
-		const payload = event.payload;
-		const blockedByThinking = thinkingEnabled(payload);
-		const blockedByReasoning = reasoningActive(payload) && tuned?.tuning.temperatureWithReasoning !== true;
+		const result = applyTemperatureToPayload(event.payload, temperature, {
+			model: modelInfo(ctx),
+			temperatureWithReasoning: tuned?.tuning.temperatureWithReasoning,
+		});
 
-		if (blockedByThinking || blockedByReasoning) {
+		if (!result.applied) {
 			debugLog({
 				kind: "temperature",
 				key,
 				match: tuned?.name ?? "",
 				temp: temperature,
 				applied: false,
-				reason: blockedByThinking ? "thinking enabled" : "reasoning active",
+				reason: result.reason,
 			});
 			return;
 		}
 
-		debugLog({ kind: "temperature", key, match: tuned?.name ?? "", temp: temperature, applied: true });
-		return { ...payload, temperature };
+		debugLog({
+			kind: "temperature",
+			key,
+			match: tuned?.name ?? "",
+			temp: temperature,
+			target: result.target,
+			applied: true,
+		});
+		return result.payload;
 	});
 
 	pi.on("thinking_level_select", (event, ctx) => {
@@ -1014,6 +1126,7 @@ export default function piEni(pi: ExtensionAPI): void {
 		cachedModelKey = modelKey(ctx);
 		creativeLatch = false;
 		activeIntent = undefined;
+		injectionPath = null;
 		injecting = getMode() === "on";
 		if (countSpells() === 0) {
 			ctx.ui.notify(
@@ -1027,5 +1140,6 @@ export default function piEni(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", () => {
 		releaseThinkingPin();
 		cachedModelKey = null;
+		injectionPath = null;
 	});
 }

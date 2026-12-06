@@ -34,8 +34,8 @@ const pi = {
 piEni(pi);
 
 const theme = { colors: {}, fg: (_t, s) => s, bg: (_t, s) => s, bold: (s) => s, style: (s) => s };
-const ctx = (id) => ({
-  model: { provider: "relay", id },
+const ctx = (id, extra = {}) => ({
+  model: { provider: "relay", id, ...extra },
   mode: "tui",
   ui: {
     theme,
@@ -143,8 +143,8 @@ function check(name, cond, detail = "") {
       minimax: { temperature: 0.2, temperatureWithReasoning: true },
     }),
   );
-  const runReq = (id, payload) => {
-    const c = ctx(id);
+  const runReq = (id, payload, modelExtra = {}) => {
+    const c = ctx(id, modelExtra);
     const results = handlers.get("before_provider_request").map((fn) => fn({ payload }, c));
     return results.at(-1);
   };
@@ -159,6 +159,128 @@ function check(name, cond, detail = "") {
   check("allows temperature when reasoning.enabled is false", runReq("claude-opus-4-6", { reasoning: { enabled: false } })?.temperature === 0.7);
   check("allows temperature with reasoning when temperatureWithReasoning is true", runReq("minimax-m4", { reasoning: { enabled: true } })?.temperature === 0.2);
   check("still skips Anthropic adaptive thinking even when temperatureWithReasoning is true", runReq("minimax-m4", { thinking: { type: "adaptive" } }) === undefined);
+
+  // Provider-specific payload targets & catalog compat guards.
+  writeFileSync(
+    join(home, "tuning.json"),
+    JSON.stringify({
+      claude: { temperature: 0.7 },
+      gemini: { temperature: 0.4 },
+      "*": { temperature: 0.5 },
+    }),
+  );
+  const geminiOut = runReq(
+    "gemini-3-5-pro",
+    { model: "gemini-3-5-pro", contents: [], config: { systemInstruction: "sys" } },
+    { api: "google-generative-ai" },
+  );
+  check(
+    "writes config.temperature for google-generative-ai without top-level temperature",
+    geminiOut?.config?.temperature === 0.4 && geminiOut?.temperature === undefined && geminiOut?.config?.systemInstruction === "sys",
+    JSON.stringify(geminiOut),
+  );
+  const bedrockOut = runReq(
+    "kimi-k3",
+    { modelId: "kimi-k3", messages: [], inferenceConfig: { maxTokens: 2048 } },
+    { api: "bedrock-converse-stream" },
+  );
+  check(
+    "writes inferenceConfig.temperature for bedrock-converse-stream",
+    bedrockOut?.inferenceConfig?.temperature === 0.5 && bedrockOut?.temperature === undefined,
+    JSON.stringify(bedrockOut),
+  );
+  check(
+    "skips temperature on Bedrock Anthropic adaptive thinking",
+    runReq(
+      "claude-opus-4-6",
+      { inferenceConfig: {}, additionalModelRequestFields: { thinking: { type: "adaptive" } } },
+      { api: "bedrock-converse-stream" },
+    ) === undefined,
+  );
+  const piMsgOut = runReq(
+    "kimi-k3",
+    { model: "kimi-k3", context: { messages: [] }, options: { maxTokens: 4096 } },
+    { api: "pi-messages" },
+  );
+  check(
+    "writes options.temperature for pi-messages",
+    piMsgOut?.options?.temperature === 0.5 && piMsgOut?.temperature === undefined,
+    JSON.stringify(piMsgOut),
+  );
+  check(
+    "skips temperature when model.compat.supportsTemperature is false",
+    runReq("claude-opus-4-8", { model: "claude-opus-4-8" }, { api: "anthropic-messages", compat: { supportsTemperature: false } }) === undefined,
+  );
+  check(
+    "skips temperature when model.compat.supportsMidConvoEffort is true",
+    runReq("claude-fable-5-2", { model: "claude-fable-5-2" }, { api: "anthropic-messages", compat: { supportsMidConvoEffort: true } }) === undefined,
+  );
+
+  // /eni inspect reports context delivery, cache behavior, token estimate, and temperature target or skip warning.
+  notices.length = 0;
+  const cOpus48 = ctx("claude-opus-4-8", {
+    api: "anthropic-messages",
+    contextWindow: 200000,
+    compat: { supportsTemperature: false, supportsMidConvoSystemMessages: true },
+  });
+  handlers.get("before_agent_start").forEach((fn) =>
+    fn({ messageType: "user", prompt: "hi", systemPromptOptions: { sections: {} } }, cOpus48),
+  );
+  await commands.get("eni").handler("inspect", cOpus48);
+  const inspectOpus = notices.at(-1);
+  check(
+    "/eni inspect warns on skipped temperature and shows mid-convo cache mode",
+    inspectOpus?.level === "warning" &&
+      inspectOpus.msg.includes("sections.persona (mid-convo patch; prefix cache kept)") &&
+      inspectOpus.msg.includes("skipped: model does not support temperature"),
+    JSON.stringify(inspectOpus),
+  );
+
+  notices.length = 0;
+  const cGemini = ctx("gemini-3-5-pro", { api: "google-generative-ai", contextWindow: 1000000 });
+  await commands.get("eni").handler("inspect", cGemini);
+  const inspectGemini = notices.at(-1);
+  check(
+    "/eni inspect reports config.temperature target and prefix collapse for Gemini",
+    inspectGemini?.msg.includes("temperature 0.4 -> config.temperature") &&
+      inspectGemini?.msg.includes("prefix collapse"),
+    JSON.stringify(inspectGemini),
+  );
+
+  // /eni inspect reports payload-dependent target when model.api is omitted, and warns when thinking pin blocks temperature.
+  notices.length = 0;
+  await commands.get("eni").handler("inspect", ctx("kimi-k3"));
+  const inspectUnknownApi = notices.at(-1);
+  check(
+    "/eni inspect reports payload-dependent target when model.api is absent",
+    inspectUnknownApi?.msg.includes("payload-dependent (detected at request time)"),
+    JSON.stringify(inspectUnknownApi),
+  );
+
+  writeFileSync(join(home, "tuning.json"), JSON.stringify({ claude: { temperature: 0.7, thinkingLevel: "high" } }));
+  const cOpus46 = ctx("claude-opus-4-6", { api: "anthropic-messages" });
+  handlers.get("before_agent_start").forEach((fn) =>
+    fn({ messageType: "user", prompt: "hi", systemPromptOptions: { sections: {} } }, cOpus46),
+  );
+  notices.length = 0;
+  await commands.get("eni").handler("inspect", cOpus46);
+  const inspectPinned = notices.at(-1);
+  check(
+    "/eni inspect warns when an active thinking pin blocks temperature",
+    inspectPinned?.level === "warning" && inspectPinned.msg.includes("skipped while thinking:high is active"),
+    JSON.stringify(inspectPinned),
+  );
+
+  await commands.get("eni").handler("off", cOpus46);
+  notices.length = 0;
+  await commands.get("eni").handler("inspect", cOpus46);
+  const inspectOff = notices.at(-1);
+  check(
+    "/eni inspect reports temperature as inactive when pi-eni is off",
+    inspectOff?.level === "info" && inspectOff.msg.includes("inactive: not injecting"),
+    JSON.stringify(inspectOff),
+  );
+  await commands.get("eni").handler("on", cOpus46);
 }
 
 // /eni-style reports tuning override honestly instead of claiming the global style took effect.

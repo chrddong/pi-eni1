@@ -890,3 +890,171 @@ export function writeSpellSlot(key: string, intent: IntentTag | undefined, body:
 
 /** @deprecated use writeSpellSlot */
 export const writePersonaSlot = writeSpellSlot;
+
+/** Minimal structural slice of pi's Model metadata used by temperature and context helpers. */
+export type ProviderModelInfo = {
+	readonly api?: string | undefined;
+	readonly provider?: string | undefined;
+	readonly id?: string | undefined;
+	readonly contextWindow?: number | undefined;
+	readonly compat?: Readonly<Record<string, unknown>> | undefined;
+};
+
+export type TemperatureTarget =
+	| "temperature"
+	| "config.temperature"
+	| "inferenceConfig.temperature"
+	| "options.temperature";
+
+export type TemperaturePatchOptions = {
+	readonly model?: ProviderModelInfo | undefined;
+	readonly temperatureWithReasoning?: boolean | undefined;
+};
+
+export type TemperaturePatchResult =
+	| { readonly applied: true; readonly target: TemperatureTarget; readonly payload: Record<string, unknown> }
+	| { readonly applied: false; readonly reason: string };
+
+/** Heuristic threshold above which `/eni inspect` flags a spell's context cost. */
+export const LARGE_SPELL_TOKEN_THRESHOLD = 8_000;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function thinkingEnabledIn(record: Record<string, unknown>): boolean {
+	const thinking = record["thinking"];
+	if (!isPlainRecord(thinking)) return false;
+	return thinking["type"] === "enabled" || thinking["type"] === "adaptive";
+}
+
+function reasoningActiveIn(record: Record<string, unknown>): boolean {
+	const effort = record["reasoning_effort"];
+	if (typeof effort === "string" && effort !== "none" && effort !== "off") return true;
+	const reasoning = record["reasoning"];
+	if (reasoning === true) return true;
+	if (typeof reasoning === "string" && reasoning !== "none" && reasoning !== "off") return true;
+	if (!isPlainRecord(reasoning)) return false;
+	if (reasoning["enabled"] === true) return true;
+	const maxTokens = reasoning["max_tokens"];
+	if (typeof maxTokens === "number" && maxTokens > 0) return true;
+	const nested = reasoning["effort"];
+	return typeof nested === "string" && nested !== "none" && nested !== "off";
+}
+
+/**
+ * Checks whether the model catalog explicitly disallows sampling temperature
+ * (for example Claude Opus 4.7+/5.x with `supportsTemperature: false` or
+ * models using `supportsMidConvoEffort: true`).
+ */
+export function modelTemperatureSkipReason(model: ProviderModelInfo | undefined): string | null {
+	const compat = model?.compat;
+	if (!isPlainRecord(compat)) return null;
+	if (compat["supportsTemperature"] === false) return "model does not support temperature";
+	if (compat["supportsMidConvoEffort"] === true) return "model uses mid-conversation effort";
+	return null;
+}
+
+/**
+ * Picks the provider-specific field path for `temperature` based on `model.api`,
+ * falling back to payload shape when the host omits `api` (older hosts / mocks).
+ */
+export function resolveTemperatureTarget(
+	payload: Record<string, unknown> | undefined,
+	model?: ProviderModelInfo,
+): TemperatureTarget {
+	const api = model?.api;
+	if (api === "google-generative-ai" || api === "google-vertex") return "config.temperature";
+	if (api === "bedrock-converse-stream") return "inferenceConfig.temperature";
+	if (api === "pi-messages") return "options.temperature";
+	if (typeof api === "string" && api.length > 0) return "temperature";
+
+	if (payload !== undefined) {
+		if (isPlainRecord(payload["config"]) && Array.isArray(payload["contents"])) return "config.temperature";
+		if (isPlainRecord(payload["inferenceConfig"])) return "inferenceConfig.temperature";
+		if (isPlainRecord(payload["options"]) && isPlainRecord(payload["context"])) return "options.temperature";
+	}
+	return "temperature";
+}
+
+/**
+ * Applies `temperature` to a provider request payload when safe for the model
+ * and active thinking/reasoning configuration. Returns an immutable copy so the
+ * caller's payload is never mutated in place.
+ */
+export function applyTemperatureToPayload(
+	payload: Record<string, unknown>,
+	temperature: number,
+	options?: TemperaturePatchOptions,
+): TemperaturePatchResult {
+	const modelReason = modelTemperatureSkipReason(options?.model);
+	if (modelReason !== null) {
+		return { applied: false, reason: modelReason };
+	}
+
+	const additionalFields = isPlainRecord(payload["additionalModelRequestFields"])
+		? payload["additionalModelRequestFields"]
+		: undefined;
+	const piOptions = isPlainRecord(payload["options"]) ? payload["options"] : undefined;
+
+	const blockedByThinking =
+		thinkingEnabledIn(payload) || (additionalFields !== undefined && thinkingEnabledIn(additionalFields));
+	if (blockedByThinking) {
+		return { applied: false, reason: "thinking enabled" };
+	}
+
+	const blockedByReasoning =
+		(reasoningActiveIn(payload) ||
+			(additionalFields !== undefined && reasoningActiveIn(additionalFields)) ||
+			(piOptions !== undefined && reasoningActiveIn(piOptions))) &&
+		options?.temperatureWithReasoning !== true;
+	if (blockedByReasoning) {
+		return { applied: false, reason: "reasoning active" };
+	}
+
+	const target = resolveTemperatureTarget(payload, options?.model);
+	switch (target) {
+		case "config.temperature": {
+			const existing = isPlainRecord(payload["config"]) ? payload["config"] : {};
+			return { applied: true, target, payload: { ...payload, config: { ...existing, temperature } } };
+		}
+		case "inferenceConfig.temperature": {
+			const existing = isPlainRecord(payload["inferenceConfig"]) ? payload["inferenceConfig"] : {};
+			return { applied: true, target, payload: { ...payload, inferenceConfig: { ...existing, temperature } } };
+		}
+		case "options.temperature": {
+			const existing = isPlainRecord(payload["options"]) ? payload["options"] : {};
+			return { applied: true, target, payload: { ...payload, options: { ...existing, temperature } } };
+		}
+		case "temperature":
+			return { applied: true, target, payload: { ...payload, temperature } };
+	}
+}
+
+/** Rough chars/4 token estimate (matches pi-coding-agent's heuristic; may undercount dense non-Latin text and code). */
+export function estimateSpellTokens(text: string): number {
+	return Math.ceil(text.length / 4);
+}
+
+/** Summarizes how the host injects `<persona>` and whether mid-turn toggles preserve prefix cache. */
+export function describeContextDelivery(
+	model: ProviderModelInfo | undefined,
+	injectionPath: "sections" | "override" | null,
+): string {
+	if (injectionPath === "override") return "systemPrompt override (omo)";
+	const compat = model?.compat;
+	const midConvo = isPlainRecord(compat) ? compat["supportsMidConvoSystemMessages"] : undefined;
+	if (midConvo === true) {
+		return "sections.persona (mid-convo patch; prefix cache kept)";
+	}
+	const api = model?.api;
+	if (
+		midConvo === false ||
+		api === "google-generative-ai" ||
+		api === "google-vertex" ||
+		api === "bedrock-converse-stream"
+	) {
+		return "sections.persona (prefix collapse; auto toggles bust cache)";
+	}
+	return injectionPath === "sections" ? "sections.persona" : "sections.persona (pending first turn)";
+}
