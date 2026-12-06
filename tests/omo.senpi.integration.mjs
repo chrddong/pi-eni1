@@ -254,16 +254,40 @@ try {
 	check("auto: technical prompt without a technical slot injects nothing", prompt === undefined, JSON.stringify(prompt));
 	await command("eni", "on");
 
-	// Known gap, pinned so a change is noticed: index.ts registers
-	// before_agent_start without { previewSafe: true }, so senpi leaves it out of
-	// prompt-cache previews (and skips prewarm whenever keepAlive is enabled).
-	const preview = await turn("", { preview: true });
-	check("preview: senpi skips index.ts (not previewSafe)", preview === undefined, JSON.stringify(preview));
+	// Prompt-cache preview: index.ts registers before_agent_start with
+	// { runLast: true, previewSafe: true }, composing the carried-over spell
+	// without mutating status bar, creative latch, or thinking level.
+	const beforeStartHandler = ext.handlers.get("before_agent_start")[0];
 	check(
-		"before_agent_start is registered without runLast/previewSafe",
-		ext.runLastHandlers?.has(ext.handlers.get("before_agent_start")[0]) !== true &&
-			ext.previewSafeHandlers?.has(ext.handlers.get("before_agent_start")[0]) !== true,
+		"before_agent_start is registered with runLast and previewSafe",
+		ext.runLastHandlers?.has(beforeStartHandler) === true &&
+			ext.previewSafeHandlers?.has(beforeStartHandler) === true,
 	);
+
+	// Preview in `on` mode composes the persona without changing status bar or thinking level.
+	await setModel("claude-opus-4-6");
+	host.level = "high";
+	let statusesBefore = host.statuses.length;
+	const onPreview = await turn("", { preview: true });
+	check("preview: returns the persona in on mode", onPreview === persona("OPUS-4-6"), JSON.stringify(onPreview));
+	check("preview: leaves status bar unchanged", host.statuses.length === statusesBefore, `${statusesBefore}->${host.statuses.length}`);
+	check("preview: leaves thinking level unchanged", host.level === "high", host.level);
+
+	// Preview in `auto` mode reflects the creative latch and leaves latch + status bar unchanged.
+	await setModel("minimax-m4");
+	await command("eni", "auto");
+	await turn("write me a scene");
+	statusesBefore = host.statuses.length;
+	const autoPreview = await turn("", { preview: true });
+	check("preview: reflects carried-over creative latch in auto mode", autoPreview === persona("MINIMAX-CREATIVE"), JSON.stringify(autoPreview));
+	check("preview: auto preview leaves status bar unchanged", host.statuses.length === statusesBefore, `${statusesBefore}->${host.statuses.length}`);
+	prompt = await turn("continue");
+	check("preview: creative latch survives a preview", prompt === persona("MINIMAX-CREATIVE"), JSON.stringify(prompt));
+
+	await command("eni", "off");
+	const offPreview = await turn("", { preview: true });
+	check("preview: returns undefined when off", offPreview === undefined, JSON.stringify(offPreview));
+	await command("eni", "on");
 
 	// /eni-import writes into the user slot for the active model.
 	const source = join(home, "import-me.md");

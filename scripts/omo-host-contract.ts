@@ -40,6 +40,7 @@ interface HostContext {
 interface HostBeforeAgentStartEvent {
 	readonly prompt: string;
 	readonly trigger: "prompt" | "delivery" | "extension";
+	readonly preview?: boolean;
 	readonly systemPrompt: string;
 	readonly systemPromptOptions: { readonly sections?: Record<string, string> };
 }
@@ -48,7 +49,11 @@ type Handler<E, R = void> = (event: E, ctx: HostContext) => R | Promise<R>;
 
 export interface OmoHostContract {
 	readonly on: {
-		(event: "before_agent_start", handler: Handler<HostBeforeAgentStartEvent, { systemPrompt?: string } | undefined>): unknown;
+		(
+			event: "before_agent_start",
+			handler: Handler<HostBeforeAgentStartEvent, { systemPrompt?: string } | undefined>,
+			options?: { readonly runLast?: boolean; readonly previewSafe?: boolean },
+		): unknown;
 		(event: "before_provider_request", handler: Handler<{ readonly payload: unknown }, unknown>): unknown;
 		(event: "thinking_level_select", handler: Handler<{ readonly level: ThinkingLevel }>): unknown;
 		(event: "model_select", handler: Handler<unknown>): unknown;

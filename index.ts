@@ -155,7 +155,21 @@ function modelKey(ctx: ExtensionContext): string | null {
 // Hosts on an older extension API (omo) send before_agent_start without
 // `messageType` or `systemPromptOptions.sections`: user turns carry
 // `trigger: "prompt"`, and the spell goes back as a returned `systemPrompt`.
-type FlatBeforeAgentStart = { messageType?: string; trigger?: string; prompt?: unknown };
+type FlatBeforeAgentStart = { messageType?: string; trigger?: string; preview?: unknown; prompt?: unknown };
+
+// pi 1.8 types on() with two parameters; omo (senpi) reads a third for handler
+// ordering and prompt-cache preview/prewarm eligibility.
+type BeforeAgentStartOptions = { runLast?: boolean; previewSafe?: boolean };
+type PiWithBeforeAgentStartOptions = {
+	on: (
+		event: "before_agent_start",
+		handler: (
+			event: BeforeAgentStartEvent,
+			ctx: ExtensionContext,
+		) => { systemPrompt?: string } | undefined | void,
+		options?: BeforeAgentStartOptions,
+	) => unknown;
+};
 
 function userPrompt(event: BeforeAgentStartEvent): string | undefined {
 	if (event.messageType === "user") return event.prompt;
@@ -163,6 +177,23 @@ function userPrompt(event: BeforeAgentStartEvent): string | undefined {
 	if (flat.messageType !== undefined) return undefined;
 	const fromUser = flat.trigger === undefined || flat.trigger === "prompt";
 	return fromUser && typeof flat.prompt === "string" ? flat.prompt : undefined;
+}
+
+function isPreviewEvent(event: BeforeAgentStartEvent): boolean {
+	const flat: FlatBeforeAgentStart = event;
+	return flat.preview === true;
+}
+
+function readSpellText(file: string): string {
+	try {
+		return readFileSync(file, "utf8").trim();
+	} catch {
+		return "";
+	}
+}
+
+function formatPersonaOverride(baseSystemPrompt: string, text: string): string {
+	return `${baseSystemPrompt}\n\n<persona>\n${text}\n</persona>`;
 }
 
 function promptSections(event: BeforeAgentStartEvent): Record<string, string> | undefined {
@@ -835,69 +866,91 @@ export default function piEni(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.on("before_agent_start", (event, ctx) => {
+	/** Pure: composes what the next turn would inject from carried-over state only. */
+	function previewPrompt(
+		event: BeforeAgentStartEvent,
+		ctx: ExtensionContext,
+	): { systemPrompt: string } | undefined {
+		// pi does not emit previews and mutating sections would violate previewSafe.
+		if (promptSections(event) !== undefined) return undefined;
 		const key = modelKey(ctx);
-		const sections = promptSections(event);
-		const decision = decide(userPrompt(event), key);
-		injecting = decision.inject;
-		activeIntent = decision.intent;
-		let systemPrompt: string | undefined;
+		const mode = getMode();
+		const decision: Decision =
+			mode === "on"
+				? { inject: true, intent: undefined }
+				: mode === "off"
+					? { inject: false, intent: undefined }
+					: carryState(key);
+		if (!decision.inject || key === null) return undefined;
+		const file = matchSpellFile(key, resolveStyle(key).style, decision.intent);
+		if (file === null) return undefined;
+		const text = readSpellText(file);
+		return text.length === 0 ? undefined : { systemPrompt: formatPersonaOverride(event.systemPrompt, text) };
+	}
 
-		if (!injecting) {
-			if (sections) delete sections["persona"];
-			releaseThinkingPin();
-			syncStatus(ctx);
-			return;
-		}
+	(pi as unknown as PiWithBeforeAgentStartOptions).on(
+		"before_agent_start",
+		(event, ctx) => {
+			if (isPreviewEvent(event)) return previewPrompt(event, ctx);
+			const key = modelKey(ctx);
+			const sections = promptSections(event);
+			const decision = decide(userPrompt(event), key);
+			injecting = decision.inject;
+			activeIntent = decision.intent;
+			let systemPrompt: string | undefined;
 
-		if (key === null) {
-			syncStatus(ctx);
-			return;
-		}
-
-		const style = resolveStyle(key);
-		const file = matchSpellFile(key, style.style, activeIntent);
-
-		if (file === null) {
-			if (sections) delete sections["persona"];
-			debugLog({ kind: "spell", key, style: style.style, source: style.source, file: null });
-		} else {
-			let text = "";
-			try {
-				text = readFileSync(file, "utf8").trim();
-			} catch {
-				text = "";
+			if (!injecting) {
+				if (sections) delete sections["persona"];
+				releaseThinkingPin();
+				syncStatus(ctx);
+				return;
 			}
-			if (text.length > 0) {
-				if (sections) sections["persona"] = text;
-				else systemPrompt = `${event.systemPrompt}\n\n<persona>\n${text}\n</persona>`;
-			} else if (sections) {
-				delete sections["persona"];
+
+			if (key === null) {
+				syncStatus(ctx);
+				return;
 			}
-			debugLog({
-				kind: "spell",
-				key,
-				style: style.style,
-				intent: activeIntent ?? "none",
-				source: style.source,
-				file: text.length > 0 ? relativeToSpellRoot(file) : null,
-			});
-		}
 
-		const tuned = resolveTuning(key);
-		const desired = tuned?.tuning.thinkingLevel;
+			const style = resolveStyle(key);
+			const file = matchSpellFile(key, style.style, activeIntent);
 
-		if (desired === undefined) {
-			releaseThinkingPin();
-		} else if (suppressedFor !== key) {
-			applyThinkingPin(desired);
-			debugLog({ kind: "thinking", key, match: tuned?.name ?? "", level: desired });
-		}
-		// Always refresh: the resolved file, intent, and pin can all change between
-		// turns even when no pin transition fired. Conditional refreshes went stale.
-		syncStatus(ctx);
-		return systemPrompt === undefined ? undefined : { systemPrompt };
-	});
+			if (file === null) {
+				if (sections) delete sections["persona"];
+				debugLog({ kind: "spell", key, style: style.style, source: style.source, file: null });
+			} else {
+				const text = readSpellText(file);
+				if (text.length > 0) {
+					if (sections) sections["persona"] = text;
+					else systemPrompt = formatPersonaOverride(event.systemPrompt, text);
+				} else if (sections) {
+					delete sections["persona"];
+				}
+				debugLog({
+					kind: "spell",
+					key,
+					style: style.style,
+					intent: activeIntent ?? "none",
+					source: style.source,
+					file: text.length > 0 ? relativeToSpellRoot(file) : null,
+				});
+			}
+
+			const tuned = resolveTuning(key);
+			const desired = tuned?.tuning.thinkingLevel;
+
+			if (desired === undefined) {
+				releaseThinkingPin();
+			} else if (suppressedFor !== key) {
+				applyThinkingPin(desired);
+				debugLog({ kind: "thinking", key, match: tuned?.name ?? "", level: desired });
+			}
+			// Always refresh: the resolved file, intent, and pin can all change between
+			// turns even when no pin transition fired. Conditional refreshes went stale.
+			syncStatus(ctx);
+			return systemPrompt === undefined ? undefined : { systemPrompt };
+		},
+		{ runLast: true, previewSafe: true },
+	);
 
 	pi.on("before_provider_request", (event, ctx) => {
 		if (!injecting) return;
