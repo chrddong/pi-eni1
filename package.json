@@ -6,11 +6,12 @@
     "pi-package",
     "pi",
     "pi-extension",
+    "omo",
     "spell",
     "system-prompt",
     "router"
   ],
-  "license": "MIT AND AGPL-3.0",
+  "license": "(MIT AND AGPL-3.0-only)",
   "author": "minpeter <https://github.com/minpeter>",
   "repository": {
     "type": "git",

@@ -9,11 +9,13 @@ with no download step. Override or extend that tree locally whenever you want.
 
 ## Install
 
+Requires Node.js `>=22.19.0` (Linux, macOS, and Windows).
+
 ```bash
 pi install git:github.com/minpeter/pi-eni
 ```
 
-or from npm:
+or from npm (once published):
 
 ```bash
 pi install npm:pi-eni
@@ -25,6 +27,8 @@ It also loads in omo, which ships an older pi extension API (no
 
 ```bash
 omo install ./pi-eni
+# or load directly for a single session:
+omo -e ./index.ts
 ```
 
 Local development:
@@ -266,16 +270,18 @@ disabled, so light and dark themes stay coherent.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PI_ENI_HOME` | `~/.pi/agent/pi-eni` | config, mode, tuning, logs |
+| `PI_ENI_HOME` | `~/.pi/agent/pi-eni` (`%USERPROFILE%\.pi\agent\pi-eni` on Windows) | config, mode, tuning, logs |
 | `PI_ENI_SPELLS` | bundled dir if present, else `$PI_ENI_HOME/spells` | spell files |
 | `PI_ENI_PERSONAS` | — | legacy alias for `PI_ENI_SPELLS` |
 | `PI_ENI_DEBUG` | unset | append routing decisions to `debug.log` |
+
+On Windows PowerShell, set environment variables with `$env:PI_ENI_DEBUG = "1"` (or `$env:PI_ENI_HOME = "C:\path\to\pi-eni"`).
 
 ## Development
 
 ```bash
 npm install
-npm test        # 87 core/root assertions + pin and auto routing integration runs
+npm test        # unit + integration tests (core, roots, pin, auto, omo)
 npm run check   # tsc --noEmit, strict
 npm run check:omo-senpi   # senpi still provides the API index.ts uses on omo
 ```
@@ -378,10 +384,18 @@ service of whichever provider you point it at.
 
 Operator notes (push prompts, surface guides) live in `spells/_meta/`; non-resolving upstream extras are under `spells/_meta/archive/` and are not injected.
 
+## Contributing & Security
+
+- Contribution guide: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Vulnerability reporting and security boundaries: [SECURITY.md](SECURITY.md)
+
 ## License
 
-Router code (`index.ts`, `core.ts`, tests, templates): MIT. See [LICENSE](LICENSE).
+Router code (`index.ts`, `core.ts`, scripts, tests, templates): MIT. See [LICENSE](LICENSE).
 
 Bundled spell text under `spells/`: derived from Spiritual Spell Red Teaming
-(AGPL-3.0). See [LICENSE-AGPL-3.0](LICENSE-AGPL-3.0) and [NOTICE](NOTICE) and
-keep the attribution line when you redistribute those files.
+(AGPL-3.0-only). See [LICENSE-AGPL-3.0](LICENSE-AGPL-3.0) and [NOTICE](NOTICE)
+and keep the attribution line when you redistribute those files:
+
+> Guides by **Spiritual Spell** — https://x.com/Ubannoblesse
+> Source: https://github.com/Goochbeater/Spiritual-Spell-Red-Teaming

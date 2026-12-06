@@ -12,7 +12,7 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { findSenpi } from "../scripts/find-senpi.mjs";
 
 const requireSenpi = process.env.OMO_REQUIRE_SENPI === "1";
@@ -89,7 +89,7 @@ const ui = {
 		}),
 };
 
-const senpi = await import(join(senpiDir, "dist", "bundle", "index.js"));
+const senpi = await import(pathToFileURL(join(senpiDir, "dist", "bundle", "index.js")).href);
 const senpiVersion = JSON.parse(readFileSync(join(senpiDir, "package.json"), "utf8")).version;
 const loaded = await senpi.discoverAndLoadExtensions([entry], cwd, agentDir);
 const ext = loaded.extensions.find((candidate) => candidate.path === entry);
@@ -103,6 +103,9 @@ const check = (name, ok, detail = "") => {
 console.log(`[senpi ${senpiVersion} loader + ExtensionRunner]`);
 check("senpi loads index.ts without errors", loaded.errors.length === 0 && ext !== undefined, JSON.stringify(loaded.errors));
 if (ext === undefined) {
+	rmSync(home, { recursive: true, force: true });
+	rmSync(cwd, { recursive: true, force: true });
+	rmSync(agentDir, { recursive: true, force: true });
 	console.log("\nFAIL omo senpi host");
 	process.exit(1);
 }

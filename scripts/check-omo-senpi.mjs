@@ -34,7 +34,9 @@ try {
 			files: [join(repo, "scripts", "omo-host-contract.ts")],
 		}),
 	);
-	execFileSync(join(repo, "node_modules", ".bin", "tsc"), ["-p", join(dir, "tsconfig.json")], { stdio: "inherit" });
+	execFileSync(process.execPath, [join(repo, "node_modules", "typescript", "bin", "tsc"), "-p", join(dir, "tsconfig.json")], {
+		stdio: "inherit",
+	});
 	console.log("PASS senpi provides the API index.ts uses on omo");
 } catch {
 	console.error("FAIL senpi no longer matches scripts/omo-host-contract.ts");

@@ -15,8 +15,14 @@ the spell content — including modified versions and published subsets:
 > Guides by **Spiritual Spell** — https://x.com/Ubannoblesse
 > Source: https://github.com/Goochbeater/Spiritual-Spell-Red-Teaming
 
+Copyright (C) 2026 Spiritual Spell.
+
 The pi-eni router code (`index.ts`, `core.ts`, tests, templates) remains MIT.
 See [LICENSE](LICENSE).
+
+`index.ts` includes a small pagination helper (`getSelectPageIndex`) adapted
+from `@earendil-works/pi-tui` (Copyright Mario Zechner, MIT License) for
+compatibility with older bundled `pi-tui` hosts such as omo.
 
 Slot mapping from upstream paths to the bundled tree is documented in
 [MAPPING.md](MAPPING.md).
