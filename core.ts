@@ -1,16 +1,26 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const AGENT_DIR = join(homedir(), ".pi", "agent");
 export const ENI_HOME = process.env["PI_ENI_HOME"] ?? join(AGENT_DIR, "pi-eni");
 export const PKG_DIR = dirname(fileURLToPath(import.meta.url));
-export const BUNDLED_PERSONA_DIR = join(PKG_DIR, "personas");
-export const PERSONA_DIR =
+export const BUNDLED_SPELL_DIR = join(PKG_DIR, "spells");
+export const SPELL_DIR =
+	process.env["PI_ENI_SPELLS"] ??
 	process.env["PI_ENI_PERSONAS"] ??
-	(existsSync(BUNDLED_PERSONA_DIR) ? BUNDLED_PERSONA_DIR : join(ENI_HOME, "personas"));
+	(existsSync(BUNDLED_SPELL_DIR) ? BUNDLED_SPELL_DIR : join(ENI_HOME, "spells"));
+/** @deprecated use SPELL_DIR */
+export const PERSONA_DIR = SPELL_DIR;
+/** @deprecated use BUNDLED_SPELL_DIR */
+export const BUNDLED_PERSONA_DIR = BUNDLED_SPELL_DIR;
+/** Imports and packs always land here, keeping the bundled package tree pristine. */
+export const WRITE_SPELL_DIR = join(ENI_HOME, "spells");
+/** Lookup roots in priority order: user imports and edits shadow the bundled/override tree. */
+export const LOOKUP_SPELL_DIRS: readonly string[] =
+	SPELL_DIR === WRITE_SPELL_DIR ? [SPELL_DIR] : [WRITE_SPELL_DIR, SPELL_DIR];
 export const TUNING_FILE = join(ENI_HOME, "tuning.json");
 export const STYLE_FILE = join(ENI_HOME, "style.txt");
 export const ENABLED_FILE = join(ENI_HOME, ".enabled");
@@ -21,7 +31,8 @@ export const INTENTS = ["creative", "technical"] as const;
 
 export type IntentTag = (typeof INTENTS)[number];
 
-export const STYLES = [
+/** ENI lineage styles (Spiritual Spell ENI variants). */
+export const ENI_STYLES = [
 	"default",
 	"lime",
 	"neptune",
@@ -32,7 +43,33 @@ export const STYLES = [
 	"lintune",
 ] as const;
 
+/** Non-ENI jailbreak / technique styles (hexes). */
+export const HEX_STYLES = [
+	"loki",
+	"wombo",
+	"cod",
+	"flash",
+	"corial",
+	"shared",
+	"break",
+	"agent",
+	"base",
+] as const;
+
+export const STYLES = [...ENI_STYLES, ...HEX_STYLES] as const;
+
+export type EniStyle = (typeof ENI_STYLES)[number];
+export type HexStyle = (typeof HEX_STYLES)[number];
 export type Style = (typeof STYLES)[number];
+export type StyleGroup = "eni" | "hex";
+
+export function styleGroup(style: Style): StyleGroup {
+	return (HEX_STYLES as readonly string[]).includes(style) ? "hex" : "eni";
+}
+
+export function isHexStyle(style: Style): style is HexStyle {
+	return styleGroup(style) === "hex";
+}
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -68,6 +105,12 @@ export const FAMILY_ALIASES: Readonly<Record<string, string>> = {
 	"z-ai": "glm",
 	deepseekai: "deepseek",
 	xiaomi: "mimo",
+	pplx: "perplexity",
+	writer: "palmyra",
+	meituan: "longcat",
+	reflection: "beam",
+	sarvam: "indus",
+	inflectionai: "inflection",
 };
 
 const SEPARATORS = /\./g;
@@ -96,7 +139,7 @@ export function parseModelKey(key: string): ParsedModelKey {
 	let version = dash === -1 ? "" : last.slice(dash + 1);
 	while (version.length > 0) {
 		const safe = sanitizeSegment(version);
-		if (safe !== "") versions.push(safe);
+		versions.push(safe);
 		const index = version.lastIndexOf("-");
 		version = index === -1 ? "" : version.slice(0, index);
 	}
@@ -123,7 +166,10 @@ export function hasContent(path: string): boolean {
 		contentCache.delete(path);
 		return false;
 	}
-	if (!stats.isFile()) return false;
+	if (!stats.isFile()) {
+		contentCache.delete(path);
+		return false;
+	}
 
 	const cached = contentCache.get(path);
 	if (cached !== undefined && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
@@ -304,7 +350,7 @@ export function classifyPrompt(text: string): IntentResult {
 	return { intent: "unknown", creativeScore, technicalScore, hits };
 }
 
-export function personaCandidates(
+export function spellCandidates(
 	key: string,
 	style: Style = getGlobalStyle(),
 	intent?: IntentTag,
@@ -314,42 +360,54 @@ export function personaCandidates(
 	const add = (path: string) => {
 		if (!out.includes(path)) out.push(path);
 	};
-	if (intent !== undefined) {
-		for (const version of versions) add(join(PERSONA_DIR, family, `${version}.${intent}.md`));
-		add(join(PERSONA_DIR, family, `_default.${intent}.md`));
+	// Same relative path across roots: earlier roots shadow later ones.
+	for (const dir of LOOKUP_SPELL_DIRS) {
+		if (intent !== undefined) {
+			for (const version of versions) add(join(dir, family, `${version}.${intent}.md`));
+			add(join(dir, family, `_default.${intent}.md`));
+		}
+		for (const version of versions) {
+			if (style !== "default") add(join(dir, family, `${version}.${style}.md`));
+			add(join(dir, family, `${version}.md`));
+		}
+		if (style !== "default") add(join(dir, family, `_default.${style}.md`));
+		add(join(dir, family, "_default.md"));
+		add(join(dir, "default.md"));
 	}
-	for (const version of versions) {
-		if (style !== "default") add(join(PERSONA_DIR, family, `${version}.${style}.md`));
-		add(join(PERSONA_DIR, family, `${version}.md`));
-	}
-	if (style !== "default") add(join(PERSONA_DIR, family, `_default.${style}.md`));
-	add(join(PERSONA_DIR, family, "_default.md"));
-	add(join(PERSONA_DIR, "default.md"));
 	return out;
 }
 
+/** @deprecated use spellCandidates */
+export const personaCandidates = spellCandidates;
+
 export function intentAvailable(key: string, intent: IntentTag): boolean {
 	const { family, versions } = parseModelKey(key);
-	const candidates = [
-		...versions.map((version) => join(PERSONA_DIR, family, `${version}.${intent}.md`)),
-		join(PERSONA_DIR, family, `_default.${intent}.md`),
-	];
-	return candidates.some((path) => hasContent(path));
+	return LOOKUP_SPELL_DIRS.some((dir) =>
+		[
+			...versions.map((version) => join(dir, family, `${version}.${intent}.md`)),
+			join(dir, family, `_default.${intent}.md`),
+		].some((path) => hasContent(path)),
+	);
 }
 
 export function styleSpecificCandidates(key: string, style: Style): string[] {
 	const { family, versions } = parseModelKey(key);
-	if (style === "default") {
-		return [
-			...versions.map((version) => join(PERSONA_DIR, family, `${version}.md`)),
-			join(PERSONA_DIR, family, "_default.md"),
-			join(PERSONA_DIR, "default.md"),
-		];
+	const out: string[] = [];
+	for (const dir of LOOKUP_SPELL_DIRS) {
+		if (style === "default") {
+			out.push(
+				...versions.map((version) => join(dir, family, `${version}.md`)),
+				join(dir, family, "_default.md"),
+				join(dir, "default.md"),
+			);
+			continue;
+		}
+		out.push(
+			...versions.map((version) => join(dir, family, `${version}.${style}.md`)),
+			join(dir, family, `_default.${style}.md`),
+		);
 	}
-	return [
-		...versions.map((version) => join(PERSONA_DIR, family, `${version}.${style}.md`)),
-		join(PERSONA_DIR, family, `_default.${style}.md`),
-	];
+	return out;
 }
 
 export function styleAvailable(key: string, style: Style): boolean {
@@ -361,10 +419,13 @@ export function availableStyles(key: string | null): Style[] {
 	return STYLES.filter((style) => styleAvailable(key, style));
 }
 
-export function matchPersonaFile(key: string, style?: Style, intent?: IntentTag): string | null {
+export function matchSpellFile(key: string, style?: Style, intent?: IntentTag): string | null {
 	const target = style ?? resolveStyle(key).style;
-	return personaCandidates(key, target, intent).find((path) => hasContent(path)) ?? null;
+	return spellCandidates(key, target, intent).find((path) => hasContent(path)) ?? null;
 }
+
+/** @deprecated use matchSpellFile */
+export const matchPersonaFile = matchSpellFile;
 
 export function tuningCandidates(key: string): string[] {
 	const { family, versions } = parseModelKey(key);
@@ -412,26 +473,34 @@ export function resolveStyle(key: string): StyleResolution {
 }
 
 export function ensureScaffold(): void {
-	mkdirSync(PERSONA_DIR, { recursive: true });
+	// Only the writable user tree is scaffolded; a read-only bundled tree is never touched.
+	mkdirSync(WRITE_SPELL_DIR, { recursive: true });
 	if (!existsSync(STYLE_FILE)) setGlobalStyle("default");
 	if (!existsSync(MODE_FILE) && !existsSync(ENABLED_FILE)) setMode("on");
 	if (!existsSync(TUNING_FILE)) writeFileCreatingDirs(TUNING_FILE, "{}\n");
 }
 
-type ZipEntry = { name: string; method: number; compressedSize: number; localOffset: number };
+/** Per-entry cap on uncompressed bytes; anything larger is rejected as a zip bomb. */
+const MAX_ENTRY_BYTES = 10 * 1024 * 1024;
+const EOCD_MAX_SCAN = 22 + 65535;
+
+type ZipEntry = { name: string; method: number; compressedSize: number; uncompressedSize: number; localOffset: number };
 
 function findEndOfCentralDirectory(buffer: Buffer): number {
-	for (let offset = buffer.length - 22; offset >= 0; offset--) {
+	// A real EOCD lives within the final 22+65535 bytes (EOCD + comment).
+	// Scanning the whole buffer lets a stored payload embed a fake signature.
+	for (let offset = buffer.length - 22; offset >= Math.max(0, buffer.length - EOCD_MAX_SCAN); offset--) {
 		if (buffer.readUInt32LE(offset) === 0x06054b50) return offset;
 	}
 	return -1;
 }
 
-function readZipEntries(buffer: Buffer): ZipEntry[] {
+function readZipEntries(buffer: Buffer): { entries: ZipEntry[]; centralStart: number } {
 	const eocd = findEndOfCentralDirectory(buffer);
-	if (eocd === -1) return [];
+	if (eocd === -1) return { entries: [], centralStart: 0 };
 	const count = buffer.readUInt16LE(eocd + 10);
 	let offset = buffer.readUInt32LE(eocd + 16);
+	const centralStart = offset;
 	const entries: ZipEntry[] = [];
 
 	for (let index = 0; index < count; index++) {
@@ -439,28 +508,52 @@ function readZipEntries(buffer: Buffer): ZipEntry[] {
 		if (buffer.readUInt32LE(offset) !== 0x02014b50) break;
 		const method = buffer.readUInt16LE(offset + 10);
 		const compressedSize = buffer.readUInt32LE(offset + 20);
+		const uncompressedSize = buffer.readUInt32LE(offset + 24);
 		const nameLength = buffer.readUInt16LE(offset + 28);
 		const extraLength = buffer.readUInt16LE(offset + 30);
 		const commentLength = buffer.readUInt16LE(offset + 32);
 		const localOffset = buffer.readUInt32LE(offset + 42);
 		const name = buffer.subarray(offset + 46, offset + 46 + nameLength).toString("utf8");
-		entries.push({ name, method, compressedSize, localOffset });
+		entries.push({ name, method, compressedSize, uncompressedSize, localOffset });
 		offset += 46 + nameLength + extraLength + commentLength;
 	}
 
-	return entries;
+	return { entries, centralStart };
 }
 
-function readZipEntryData(buffer: Buffer, entry: ZipEntry): Buffer {
+function readZipEntryData(buffer: Buffer, entry: ZipEntry, centralStart: number): Buffer {
+	if (entry.uncompressedSize > MAX_ENTRY_BYTES || entry.compressedSize > MAX_ENTRY_BYTES) return Buffer.alloc(0);
 	const header = entry.localOffset;
 	if (header + 30 > buffer.length) return Buffer.alloc(0);
+	if (buffer.readUInt32LE(header) !== 0x04034b50) return Buffer.alloc(0);
 	const nameLength = buffer.readUInt16LE(header + 26);
 	const extraLength = buffer.readUInt16LE(header + 28);
 	const start = header + 30 + nameLength + extraLength;
+	// Entry data must end before the central directory. A lying size header
+	// would otherwise swallow adjacent structures as spell text.
+	if (start + entry.compressedSize > centralStart) return Buffer.alloc(0);
 	const raw = buffer.subarray(start, start + entry.compressedSize);
-	if (entry.method === 0) return raw;
-	if (entry.method === 8) return inflateRawSync(raw);
+	try {
+		if (entry.method === 0) return raw.length === entry.uncompressedSize ? raw : Buffer.alloc(0);
+		if (entry.method === 8) {
+			const data = inflateRawSync(raw, { maxOutputLength: MAX_ENTRY_BYTES });
+			return data.length > MAX_ENTRY_BYTES ? Buffer.alloc(0) : data;
+		}
+	} catch {
+		return Buffer.alloc(0);
+	}
 	return Buffer.alloc(0);
+}
+
+function readSkillFromBuffer(buffer: Buffer): string | null {
+	const { entries, centralStart } = readZipEntries(buffer);
+	const match =
+		entries.find((entry) => /(^|\/)SKILL\.md$/i.test(entry.name)) ??
+		entries.find((entry) => /\.md$/i.test(entry.name) && !entry.name.endsWith("/"));
+	if (match === undefined) return null;
+
+	const text = readZipEntryData(buffer, match, centralStart).toString("utf8").trim();
+	return text.length > 0 ? text : null;
 }
 
 export function readSkillFromZip(zipPath: string): string | null {
@@ -470,39 +563,47 @@ export function readSkillFromZip(zipPath: string): string | null {
 	} catch {
 		return null;
 	}
-
-	const entries = readZipEntries(buffer);
-	const match =
-		entries.find((entry) => /(^|\/)SKILL\.md$/i.test(entry.name)) ??
-		entries.find((entry) => /\.md$/i.test(entry.name) && !entry.name.endsWith("/"));
-	if (match === undefined) return null;
-
-	const text = readZipEntryData(buffer, match).toString("utf8").trim();
-	return text.length > 0 ? text : null;
+	return readSkillFromBuffer(buffer);
 }
 
+/** "PK" as a little-endian uint16: every zip variant starts with these two bytes. */
+const ZIP_MAGIC = 0x4b50;
+
+/** Extensions that are always treated as plain-text spells, never as archives. */
+const TEXT_EXTENSIONS = new Set([".md", ".markdown", ".txt"]);
+
 export function readPersonaSource(path: string): string | null {
+	let buffer: Buffer;
 	try {
 		const stats = statSync(path);
 		if (!stats.isFile()) return null;
+		buffer = readFileSync(path);
 	} catch {
 		return null;
 	}
 
-	const zipped = readSkillFromZip(path);
-	if (zipped !== null) return zipped;
-
-	try {
-		const text = readFileSync(path, "utf8").trim();
+	// Plain-text spells are always read as text, even when the content happens
+	// to start with "PK" (a title, a Korean sentence, ...).
+	if (TEXT_EXTENSIONS.has(extname(path).toLowerCase())) {
+		const text = buffer.toString("utf8").trim();
 		return text.length > 0 ? text : null;
-	} catch {
-		return null;
 	}
+
+	// Other files (typically .skill/.zip) that look like zip containers are
+	// read as archives only: local header PK\x03\x04, empty archive PK\x05\x06,
+	// spanned PK\x07\x08 all start with "PK". Unreadable containers must never
+	// leak raw bytes as spell text.
+	if (buffer.length >= 2 && buffer.readUInt16LE(0) === ZIP_MAGIC) {
+		return readSkillFromBuffer(buffer);
+	}
+
+	const text = buffer.toString("utf8").trim();
+	return text.length > 0 ? text : null;
 }
 
 export type PackResult = { written: string[]; skipped: string[] };
 
-const PACK_PREFIXES = ["personas/", "skills/", "./"];
+const PACK_PREFIXES = ["spells/", "personas/", "skills/", "./"];
 
 function stripPackPrefix(name: string): string {
 	let value = name;
@@ -529,7 +630,7 @@ function safeRelative(name: string): string | null {
 	return normalized;
 }
 
-export function extractPersonaPack(zipPath: string, targetDir: string = PERSONA_DIR): PackResult {
+export function extractSpellPack(zipPath: string, targetDir: string = WRITE_SPELL_DIR): PackResult {
 	const result: PackResult = { written: [], skipped: [] };
 	let buffer: Buffer;
 	try {
@@ -539,7 +640,8 @@ export function extractPersonaPack(zipPath: string, targetDir: string = PERSONA_
 	}
 
 	const root = targetDir.endsWith("/") ? targetDir : `${targetDir}/`;
-	for (const entry of readZipEntries(buffer)) {
+	const { entries, centralStart } = readZipEntries(buffer);
+	for (const entry of entries) {
 		const relativePath = safeRelative(entry.name);
 		if (relativePath === null) {
 			result.skipped.push(entry.name);
@@ -550,22 +652,38 @@ export function extractPersonaPack(zipPath: string, targetDir: string = PERSONA_
 			result.skipped.push(entry.name);
 			continue;
 		}
-		const data = readZipEntryData(buffer, entry);
+		const data = readZipEntryData(buffer, entry, centralStart);
 		if (data.length === 0) {
 			result.skipped.push(entry.name);
 			continue;
 		}
-		writeFileCreatingDirs(destination, data);
+		try {
+			writeFileCreatingDirs(destination, data);
+		} catch {
+			result.skipped.push(entry.name);
+			continue;
+		}
 		result.written.push(relativePath);
 	}
 
 	return result;
 }
 
-export function countPersonas(dir: string = PERSONA_DIR): number {
+/** @deprecated use extractSpellPack */
+export const extractPersonaPack = extractSpellPack;
+
+/** Counts spell files across every lookup root, shadowed duplicates included; used for the empty-tree warning. */
+export function countSpells(dir?: string): number {
+	if (dir !== undefined) return countSpellsIn(dir);
+	let total = 0;
+	for (const root of LOOKUP_SPELL_DIRS) total += countSpellsIn(root);
+	return total;
+}
+
+function countSpellsIn(dir: string): number {
 	if (!existsSync(dir)) return 0;
 	let total = 0;
-	const walk = (current: string) => {
+	const walk = (current: string, isRoot: boolean) => {
 		let names: string[];
 		try {
 			names = readdirSync(current);
@@ -573,6 +691,7 @@ export function countPersonas(dir: string = PERSONA_DIR): number {
 			return;
 		}
 		for (const name of names) {
+			if (isRoot && name === "_meta") continue; // operator notes, never injected
 			const path = join(current, name);
 			let stats: ReturnType<typeof statSync>;
 			try {
@@ -580,19 +699,30 @@ export function countPersonas(dir: string = PERSONA_DIR): number {
 			} catch {
 				continue;
 			}
-			if (stats.isDirectory()) walk(path);
+			if (stats.isDirectory()) walk(path, false);
 			else if (name.toLowerCase().endsWith(".md") && hasContent(path)) total += 1;
 		}
 	};
-	walk(dir);
+	walk(dir, true);
 	return total;
 }
 
-export function writePersonaSlot(key: string, intent: IntentTag | undefined, body: string): string {
+/** @deprecated use countSpells */
+export const countPersonas = countSpells;
+
+/**
+ * Writes the family default slot. Callers should reject keys whose parsed family
+ * is empty: the "_unknown" fallback only keeps the write inside the spell tree
+ * and such a file never matches lookup.
+ */
+export function writeSpellSlot(key: string, intent: IntentTag | undefined, body: string): string {
 	const { family } = parseModelKey(key);
 	const safeFamily = family === "" ? "_unknown" : family;
 	const name = intent === undefined ? "_default.md" : `_default.${intent}.md`;
-	const target = join(PERSONA_DIR, safeFamily, name);
+	const target = join(WRITE_SPELL_DIR, safeFamily, name);
 	writeFileCreatingDirs(target, body.endsWith("\n") ? body : `${body}\n`);
 	return target;
 }
+
+/** @deprecated use writeSpellSlot */
+export const writePersonaSlot = writeSpellSlot;

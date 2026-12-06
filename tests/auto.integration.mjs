@@ -5,8 +5,8 @@ import { createJiti } from "jiti";
 
 const home = mkdtempSync(join(tmpdir(), "pi-eni-auto-"));
 process.env.PI_ENI_HOME = home;
-process.env.PI_ENI_PERSONAS = `${home}/personas`;
-const p = join(home, "personas");
+process.env.PI_ENI_SPELLS = `${home}/spells`;
+const p = join(home, "spells");
 mkdirSync(join(p, "minimax"), { recursive: true });
 mkdirSync(join(p, "claude"), { recursive: true });
 writeFileSync(join(p, "minimax", "_default.md"), "minimax persona\n");
@@ -60,6 +60,34 @@ for (const [name, actual, expected] of cases) {
   if (!ok) failed += 1;
   console.log(`${ok ? "ok  " : "FAIL"} ${name.padEnd(18)} injected=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`);
 }
+
+// The status bar must name the intent slot actually injected, not the plain file.
+turn("relay/minimax-m4", "refactor this function and fix the test");
+const status = statuses.at(-1) ?? "";
+const statusOk = status.includes("_default.technical.md");
+if (!statusOk) failed += 1;
+console.log(`${statusOk ? "ok  " : "FAIL"} status bar shows the injected intent slot: ${JSON.stringify(status.trim())}`);
+
+// Consecutive turns within ONE session (no session_start between turns, no
+// tuning configured): the status bar must track every intent switch.
+{
+  const c = ctx("relay/minimax-m4");
+  handlers.get("session_start").forEach((fn) => fn({ reason: "startup" }, c));
+  const sequence = [
+    ["write me a scene", "_default.creative.md"],
+    ["refactor this function and fix the test", "_default.technical.md"],
+    ["write another scene", "_default.creative.md"],
+  ];
+  for (const [prompt, expectedFile] of sequence) {
+    const ev = { messageType: "user", prompt, systemPromptOptions: { sections: {} } };
+    handlers.get("before_agent_start").forEach((fn) => fn(ev, c));
+    const shown = statuses.at(-1) ?? "";
+    const ok = shown.includes(expectedFile);
+    if (!ok) failed += 1;
+    console.log(`${ok ? "ok  " : "FAIL"} consecutive turn ${JSON.stringify(expectedFile)} shown=${JSON.stringify(shown.trim())}`);
+  }
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(failed === 0 ? "\nPASS auto routing" : `\nFAIL ${failed} case(s)`);
 process.exit(failed === 0 ? 0 : 1);

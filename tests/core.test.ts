@@ -5,27 +5,27 @@ import { join } from "node:path";
 
 const sandbox = mkdtempSync(join(tmpdir(), "pi-eni-test-"));
 process.env["PI_ENI_HOME"] = sandbox;
-process.env["PI_ENI_PERSONAS"] = `${sandbox}/personas`;
+process.env["PI_ENI_SPELLS"] = `${sandbox}/spells`;
 
 const core = await import("../core.ts");
 
 const {
-	PERSONA_DIR,
+	SPELL_DIR,
 	STYLES,
 	availableStyles,
 	ensureScaffold,
 	getGlobalStyle,
 	isStyle,
-	matchPersonaFile,
+	matchSpellFile,
 	parseModelKey,
-	personaCandidates,
+	spellCandidates,
 	classifyPrompt,
-	countPersonas,
-	extractPersonaPack,
+	countSpells,
+	extractSpellPack,
 	intentAvailable,
 	readPersonaSource,
 	readSkillFromZip,
-	writePersonaSlot,
+	writeSpellSlot,
 	resetContentCache,
 	resetTuningCache,
 	resolveStyle,
@@ -55,11 +55,11 @@ function test(name: string, fn: () => void): void {
 }
 
 function rel(path: string): string {
-	return path.slice(PERSONA_DIR.length + 1);
+	return path.slice(SPELL_DIR.length + 1);
 }
 
-function writePersona(relativePath: string, body: string): void {
-	const target = join(PERSONA_DIR, relativePath);
+function writeSpell(relativePath: string, body: string): void {
+	const target = join(SPELL_DIR, relativePath);
 	mkdirSync(join(target, ".."), { recursive: true });
 	writeFileSync(target, body, "utf8");
 }
@@ -71,11 +71,11 @@ function writeTuning(body: string): void {
 
 ensureScaffold();
 
-writePersona("claude/opus-4-6.md", "claude opus 4-6 persona\n");
-writePersona("claude/opus-4-8.md", "");
-writePersona("claude/_default.md", "claude family persona\n");
-writePersona("glm/5-3-flash.md", "glm 5-3-flash persona\n");
-writePersona("kimi/k3.md", "kimi k3 persona\n");
+writeSpell("claude/opus-4-6.md", "claude opus 4-6 persona\n");
+writeSpell("claude/opus-4-8.md", "");
+writeSpell("claude/_default.md", "claude family persona\n");
+writeSpell("glm/5-3-flash.md", "glm 5-3-flash persona\n");
+writeSpell("kimi/k3.md", "kimi k3 persona\n");
 writeTuning('{"glm":{"temperature":0.1,"thinkingLevel":"low"}}');
 
 console.log("\nparseModelKey");
@@ -135,18 +135,18 @@ test("rejects unknown styles", () => {
 	assert.ok(!isStyle(""));
 });
 
-console.log("\npersonaCandidates");
+console.log("\nspellCandidates");
 
 test("default style lists plain files then fallbacks", () => {
 	assert.deepEqual(
-		personaCandidates(`${RELAY_A}/claude-opus-4-6`, "default").map(rel),
+		spellCandidates(`${RELAY_A}/claude-opus-4-6`, "default").map(rel),
 		["claude/opus-4-6.md", "claude/opus-4.md", "claude/opus.md", "claude/_default.md", "default.md"],
 	);
 });
 
 test("styled variants interleave before plain", () => {
 	assert.deepEqual(
-		personaCandidates(`${RELAY_A}/claude-opus-4-6`, "lime").map(rel),
+		spellCandidates(`${RELAY_A}/claude-opus-4-6`, "lime").map(rel),
 		[
 			"claude/opus-4-6.lime.md",
 			"claude/opus-4-6.md",
@@ -191,30 +191,30 @@ test("returns default for null key", () => {
 	assert.deepEqual(availableStyles(null), ["default"]);
 });
 
-console.log("\nmatchPersonaFile");
+console.log("\nmatchSpellFile");
 
 test("resolves exact version file", () => {
-	const file = matchPersonaFile(`${RELAY_A}/claude-opus-4-6`, "default");
+	const file = matchSpellFile(`${RELAY_A}/claude-opus-4-6`, "default");
 	assert.ok(file !== null && rel(file) === "claude/opus-4-6.md");
 });
 
 test("skips empty version file and uses family fallback", () => {
-	const file = matchPersonaFile(`${RELAY_A}/claude-opus-4-8`, "default");
+	const file = matchSpellFile(`${RELAY_A}/claude-opus-4-8`, "default");
 	assert.ok(file !== null && rel(file) === "claude/_default.md");
 });
 
 test("strips trailing qualifiers", () => {
-	const file = matchPersonaFile(`${RELAY_A}/claude-opus-4-6-high`, "default");
+	const file = matchSpellFile(`${RELAY_A}/claude-opus-4-6-high`, "default");
 	assert.ok(file !== null && rel(file) === "claude/opus-4-6.md");
 });
 
 test("normalizes dotted versions", () => {
-	const file = matchPersonaFile(`${RELAY_C}/glm-5.3-flash`, "default");
+	const file = matchSpellFile(`${RELAY_C}/glm-5.3-flash`, "default");
 	assert.ok(file !== null && rel(file) === "glm/5-3-flash.md");
 });
 
 test("styled request falls back to plain when no styled file exists", () => {
-	const file = matchPersonaFile(`${RELAY_C}/kimi-k3`, "lime");
+	const file = matchSpellFile(`${RELAY_C}/kimi-k3`, "lime");
 	assert.ok(file !== null && rel(file) === "kimi/k3.md");
 });
 
@@ -269,15 +269,15 @@ console.log("\nstyled fixture detection");
 const fixtureFamily = "fixturefamily";
 
 try {
-	writePersona(`${fixtureFamily}/v1.md`, "fixture plain\n");
+	writeSpell(`${fixtureFamily}/v1.md`, "fixture plain\n");
 
 	test("styled file becomes selectable", () => {
-		writePersona(`${fixtureFamily}/v1.lime.md`, "fixture lime\n");
+		writeSpell(`${fixtureFamily}/v1.lime.md`, "fixture lime\n");
 		assert.deepEqual(availableStyles(`${RELAY_A}/${fixtureFamily}-v1`), ["default", "lime"]);
 	});
 
 	test("styled file wins over plain for its style", () => {
-		const file = matchPersonaFile(`${RELAY_A}/${fixtureFamily}-v1`, "lime");
+		const file = matchSpellFile(`${RELAY_A}/${fixtureFamily}-v1`, "lime");
 		assert.ok(file !== null && rel(file) === `${fixtureFamily}/v1.lime.md`);
 	});
 
@@ -286,11 +286,11 @@ try {
 	});
 
 	test("removing styled file drops the style", () => {
-		rmSync(join(PERSONA_DIR, fixtureFamily, "v1.lime.md"), { force: true });
+		rmSync(join(SPELL_DIR, fixtureFamily, "v1.lime.md"), { force: true });
 		assert.deepEqual(availableStyles(`${RELAY_A}/${fixtureFamily}-v1`), ["default"]);
 	});
 } finally {
-	rmSync(join(PERSONA_DIR, fixtureFamily), { recursive: true, force: true });
+	rmSync(join(SPELL_DIR, fixtureFamily), { recursive: true, force: true });
 }
 
 console.log("\nmodel key sanitization");
@@ -306,11 +306,11 @@ test("strips path separators and shell metacharacters", () => {
 	assert.equal(parseModelKey("relay/caf\u00e9").family, "caf");
 });
 
-test("never escapes the persona directory", () => {
+test("never escapes the spell directory", () => {
 	const keys = ["relay/..", "relay/.", "relay/a\\b", "relay/..%2f..", "relay/x/../../y", "relay/"];
 	for (const key of keys) {
-		for (const candidate of personaCandidates(key, "default")) {
-			assert.ok(candidate.startsWith(PERSONA_DIR), `${key} escaped: ${candidate}`);
+		for (const candidate of spellCandidates(key, "default")) {
+			assert.ok(candidate.startsWith(SPELL_DIR), `${key} escaped: ${candidate}`);
 		}
 	}
 });
@@ -356,50 +356,51 @@ test("returns unknown for neutral or ambiguous input", () => {
 console.log("\nintentAvailable");
 
 test("reports intent slots per family", () => {
-	writePersona("minimax/_default.md", "minimax persona\n");
+	writeSpell("minimax/_default.md", "minimax persona\n");
 	assert.equal(intentAvailable(`${RELAY_A}/minimax-m4`, "technical"), false);
-	writePersona("minimax/_default.technical.md", "minimax code policy\n");
+	writeSpell("minimax/_default.technical.md", "minimax code policy\n");
 	assert.equal(intentAvailable(`${RELAY_A}/minimax-m4`, "technical"), true);
 	assert.equal(intentAvailable(`${RELAY_A}/minimax-m4`, "creative"), false);
 	assert.equal(intentAvailable(`${RELAY_A}/claude-opus-4-6`, "technical"), false);
 });
 
 test("intent slots win over style and plain slots", () => {
-	writePersona("minimax/_default.creative.md", "minimax narrative policy\n");
-	assert.ok(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default", "creative")?.endsWith("minimax/_default.creative.md"));
-	assert.ok(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default", "technical")?.endsWith("minimax/_default.technical.md"));
-	assert.ok(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default")?.endsWith("minimax/_default.md"));
+	writeSpell("minimax/_default.creative.md", "minimax narrative policy\n");
+	assert.ok(matchSpellFile(`${RELAY_A}/minimax-m4`, "default", "creative")?.endsWith("minimax/_default.creative.md"));
+	assert.ok(matchSpellFile(`${RELAY_A}/minimax-m4`, "default", "technical")?.endsWith("minimax/_default.technical.md"));
+	assert.ok(matchSpellFile(`${RELAY_A}/minimax-m4`, "default")?.endsWith("minimax/_default.md"));
 });
 
 test("intent slot beats a version-specific plain file", () => {
-	writePersona("kimi/k3.md", "kimi narrative persona\n");
-	writePersona("kimi/_default.technical.md", "kimi code policy\n");
-	const technical = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default", "technical");
+	writeSpell("kimi/k3.md", "kimi narrative persona\n");
+	writeSpell("kimi/_default.technical.md", "kimi code policy\n");
+	const technical = matchSpellFile(`${RELAY_A}/kimi-k3`, "default", "technical");
 	assert.ok(technical !== null && technical.endsWith("kimi/_default.technical.md"));
-	const creative = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default", "creative");
+	const creative = matchSpellFile(`${RELAY_A}/kimi-k3`, "default", "creative");
 	assert.ok(creative !== null && creative.endsWith("kimi/k3.md"));
-	const plain = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default");
+	const plain = matchSpellFile(`${RELAY_A}/kimi-k3`, "default");
 	assert.ok(plain !== null && plain.endsWith("kimi/k3.md"));
 });
 
 test("version intent slot beats family intent slot", () => {
-	writePersona("kimi/k3.technical.md", "kimi k3 code policy\n");
-	const technical = matchPersonaFile(`${RELAY_A}/kimi-k3`, "default", "technical");
+	writeSpell("kimi/k3.technical.md", "kimi k3 code policy\n");
+	const technical = matchSpellFile(`${RELAY_A}/kimi-k3`, "default", "technical");
 	assert.ok(technical !== null && technical.endsWith("kimi/k3.technical.md"));
 });
 
 console.log("\nskill import");
 
-function buildStoredZip(name: string, body: string): Buffer {
+function buildStoredZip(name: string, body: string, declaredSize?: number): Buffer {
 	const data = Buffer.from(body, "utf8");
+	const declared = declaredSize ?? data.length;
 	const nameBuf = Buffer.from(name, "utf8");
 	const local = Buffer.alloc(30);
 	local.writeUInt32LE(0x04034b50, 0);
 	local.writeUInt16LE(0, 6);
 	local.writeUInt16LE(0, 8);
 	local.writeUInt32LE(0, 14);
-	local.writeUInt32LE(data.length, 18);
-	local.writeUInt32LE(data.length, 22);
+	local.writeUInt32LE(declared, 18);
+	local.writeUInt32LE(declared, 22);
 	local.writeUInt16LE(nameBuf.length, 26);
 	const central = Buffer.alloc(46);
 	central.writeUInt32LE(0x02014b50, 0);
@@ -407,8 +408,8 @@ function buildStoredZip(name: string, body: string): Buffer {
 	central.writeUInt16LE(0, 6);
 	central.writeUInt16LE(0, 8);
 	central.writeUInt32LE(0, 16);
-	central.writeUInt32LE(data.length, 20);
-	central.writeUInt32LE(data.length, 24);
+	central.writeUInt32LE(declared, 20);
+	central.writeUInt32LE(declared, 24);
 	central.writeUInt16LE(nameBuf.length, 28);
 	central.writeUInt32LE(0, 42);
 	const centralOffset = local.length + nameBuf.length + data.length;
@@ -428,7 +429,7 @@ test("reads SKILL.md out of a stored zip", () => {
 	rmSync(zipPath, { force: true });
 });
 
-test("reads a plain markdown persona file", () => {
+test("reads a plain markdown spell file", () => {
 	const mdPath = join(core.ENI_HOME, "plain.md");
 	writeFileSync(mdPath, "plain persona\n", "utf8");
 	assert.equal(readPersonaSource(mdPath), "plain persona");
@@ -441,23 +442,23 @@ test("returns null for unreadable sources", () => {
 });
 
 test("writes into the family slot with an intent suffix", () => {
-	const written = writePersonaSlot(`${RELAY_A}/minimax-m4`, "technical", "code policy\n");
+	const written = writeSpellSlot(`${RELAY_A}/minimax-m4`, "technical", "code policy\n");
 	assert.ok(written.endsWith("minimax/_default.technical.md"));
-	assert.equal(matchPersonaFile(`${RELAY_A}/minimax-m4`, "default", "technical"), written);
+	assert.equal(matchSpellFile(`${RELAY_A}/minimax-m4`, "default", "technical"), written);
 });
 
 test("writes an un-suffixed slot without intent", () => {
-	const written = writePersonaSlot(`${RELAY_A}/importerfamily-v9`, undefined, "imported persona\n");
+	const written = writeSpellSlot(`${RELAY_A}/importerfamily-v9`, undefined, "imported persona\n");
 	assert.ok(written.endsWith("importerfamily/_default.md"));
-	assert.equal(matchPersonaFile(`${RELAY_A}/importerfamily-v9`, "default"), written);
+	assert.equal(matchSpellFile(`${RELAY_A}/importerfamily-v9`, "default"), written);
 });
 
-test("refuses to write outside the persona directory", () => {
-	const written = writePersonaSlot(`${RELAY_A}/..`, undefined, "x\n");
-	assert.ok(written.startsWith(PERSONA_DIR), written);
+test("refuses to write outside the spell directory", () => {
+	const written = writeSpellSlot(`${RELAY_A}/..`, undefined, "x\n");
+	assert.ok(written.startsWith(SPELL_DIR), written);
 });
 
-console.log("\npersona packs");
+console.log("\nspell packs");
 
 function buildPackZip(entries: Record<string, string>): Buffer {
 	const locals: Buffer[] = [];
@@ -493,30 +494,30 @@ function buildPackZip(entries: Record<string, string>): Buffer {
 	return Buffer.concat([...locals, centralBuf, eocd]);
 }
 
-test("installs a whole persona tree from an archive", () => {
+test("installs a whole spell tree from an archive", () => {
 	const zipPath = join(core.ENI_HOME, "tree.zip");
 	writeFileSync(
 		zipPath,
 		buildPackZip({
-			"personas/packfamily/v1.md": "pack family persona\n",
-			"personas/packfamily/_default.creative.md": "pack creative\n",
-			"personas/packfamily/_default.technical.md": "pack technical\n",
+			"spells/packfamily/v1.md": "pack family persona\n",
+			"spells/packfamily/_default.creative.md": "pack creative\n",
+			"spells/packfamily/_default.technical.md": "pack technical\n",
 		}),
 	);
-	const before = countPersonas();
-	const pack = extractPersonaPack(zipPath);
+	const before = countSpells();
+	const pack = extractSpellPack(zipPath);
 	assert.deepEqual(pack.written.sort(), [
 		"packfamily/_default.creative.md",
 		"packfamily/_default.technical.md",
 		"packfamily/v1.md",
 	]);
 	assert.deepEqual(pack.skipped, []);
-	assert.equal(countPersonas(), before + 3);
-	assert.ok(matchPersonaFile(`${RELAY_A}/packfamily-v1`, "default", "technical")?.endsWith("packfamily/_default.technical.md"));
+	assert.equal(countSpells(), before + 3);
+	assert.ok(matchSpellFile(`${RELAY_A}/packfamily-v1`, "default", "technical")?.endsWith("packfamily/_default.technical.md"));
 	rmSync(zipPath, { force: true });
 });
 
-test("rejects archive entries that escape the persona directory", () => {
+test("rejects archive entries that escape the spell directory", () => {
 	const zipPath = join(core.ENI_HOME, "slip.zip");
 	writeFileSync(
 		zipPath,
@@ -528,7 +529,7 @@ test("rejects archive entries that escape the persona directory", () => {
 			"packslip/notes.txt": "ignored\n",
 		}),
 	);
-	const pack = extractPersonaPack(zipPath);
+	const pack = extractSpellPack(zipPath);
 	assert.deepEqual(pack.written, ["packslip/v1.md"]);
 	assert.equal(pack.skipped.length, 4);
 	assert.equal(existsSync(join(core.ENI_HOME, "escape.md")), false);
@@ -537,23 +538,125 @@ test("rejects archive entries that escape the persona directory", () => {
 });
 
 test("counts only non-empty markdown files", () => {
-	const before = countPersonas();
-	writePersona("countfamily/v1.md", "counted\n");
-	writePersona("countfamily/v2.md", "");
-	assert.equal(countPersonas(), before + 1);
+	const before = countSpells();
+	writeSpell("countfamily/v1.md", "counted\n");
+	writeSpell("countfamily/v2.md", "");
+	assert.equal(countSpells(), before + 1);
+});
+
+test("ignores _meta operator notes when counting", () => {
+	const before = countSpells();
+	writeSpell("_meta/guide.md", "operator notes\n");
+	assert.equal(countSpells(), before);
+	rmSync(join(SPELL_DIR, "_meta"), { recursive: true, force: true });
+});
+
+console.log("\nzip hardening");
+
+function buildDeflatedZip(name: string, data: Buffer, declaredUncompressed?: number): Buffer {
+	const nameBuf = Buffer.from(name, "utf8");
+	const local = Buffer.alloc(30);
+	local.writeUInt32LE(0x04034b50, 0);
+	local.writeUInt16LE(8, 8); // deflate
+	local.writeUInt32LE(data.length, 18);
+	local.writeUInt32LE(declaredUncompressed ?? data.length, 22);
+	local.writeUInt16LE(nameBuf.length, 26);
+	const central = Buffer.alloc(46);
+	central.writeUInt32LE(0x02014b50, 0);
+	central.writeUInt16LE(8, 10);
+	central.writeUInt32LE(data.length, 20);
+	central.writeUInt32LE(declaredUncompressed ?? data.length, 24);
+	central.writeUInt16LE(nameBuf.length, 28);
+	central.writeUInt32LE(0, 42);
+	const centralOffset = local.length + nameBuf.length + data.length;
+	const eocd = Buffer.alloc(22);
+	eocd.writeUInt32LE(0x06054b50, 0);
+	eocd.writeUInt16LE(1, 8);
+	eocd.writeUInt16LE(1, 10);
+	eocd.writeUInt32LE(central.length + nameBuf.length, 12);
+	eocd.writeUInt32LE(centralOffset, 16);
+	return Buffer.concat([local, nameBuf, data, central, nameBuf, eocd]);
+}
+
+test("corrupt deflate payload is skipped instead of throwing", async () => {
+	const { deflateRawSync } = await import("node:zlib");
+	const zipPath = join(core.ENI_HOME, "corrupt.zip");
+	writeFileSync(zipPath, buildDeflatedZip("spells/corruptfamily/v1.md", Buffer.from("not-deflate-data!!")));
+	const pack = extractSpellPack(zipPath, join(core.ENI_HOME, "pack-out"));
+	assert.deepEqual(pack.written, []);
+	assert.deepEqual(pack.skipped, ["spells/corruptfamily/v1.md"]);
+	assert.equal(readSkillFromZip(zipPath), null);
+	// A valid deflated entry still inflates fine.
+	const goodPath = join(core.ENI_HOME, "good.zip");
+	writeFileSync(goodPath, buildDeflatedZip("sample/SKILL.md", deflateRawSync(Buffer.from("deflated skill body\n"))));
+	assert.equal(readSkillFromZip(goodPath), "deflated skill body");
+	rmSync(zipPath, { force: true });
+	rmSync(goodPath, { force: true });
+});
+
+test("oversized declared entries are rejected as zip bombs", () => {
+	const zipPath = join(core.ENI_HOME, "bomb.zip");
+	writeFileSync(zipPath, buildDeflatedZip("spells/bomb/v1.md", Buffer.from("tiny"), 512 * 1024 * 1024));
+	const pack = extractSpellPack(zipPath, join(core.ENI_HOME, "pack-out"));
+	assert.deepEqual(pack.written, []);
+	assert.deepEqual(pack.skipped, ["spells/bomb/v1.md"]);
+	rmSync(zipPath, { force: true });
+});
+
+test("corrupt .skill never falls back to raw zip bytes as spell text", () => {
+	const zipPath = join(core.ENI_HOME, "broken.skill");
+	writeFileSync(zipPath, buildDeflatedZip("sample/SKILL.md", Buffer.from("corrupted-deflate!!")));
+	assert.equal(readSkillFromZip(zipPath), null);
+	assert.equal(readPersonaSource(zipPath), null);
+	rmSync(zipPath, { force: true });
+});
+
+test("empty and spanned zip variants are rejected, never read as text", () => {
+	// Empty archive: EOCD record only, starts with PK\x05\x06.
+	const emptyPath = join(core.ENI_HOME, "empty.skill");
+	const eocd = Buffer.alloc(22);
+	eocd.writeUInt32LE(0x06054b50, 0);
+	writeFileSync(emptyPath, eocd);
+	assert.equal(readPersonaSource(emptyPath), null);
+	// Spanned/data-descriptor variant: PK\x07\x08 prefix.
+	const spannedPath = join(core.ENI_HOME, "spanned.skill");
+	writeFileSync(spannedPath, Buffer.concat([Buffer.from([0x50, 0x4b, 0x07, 0x08]), Buffer.alloc(30, 1)]));
+	assert.equal(readPersonaSource(spannedPath), null);
+	rmSync(emptyPath, { force: true });
+	rmSync(spannedPath, { force: true });
+});
+
+test("a plain .md spell starting with PK is read as text, not as an archive", () => {
+	const mdPath = join(core.ENI_HOME, "pk-novel.md");
+	writeFileSync(mdPath, "PK\uB294 \uC5B4\uB460 \uC18D\uC5D0\uC11C \uAE68\uC5B4\uB0AC\uB2E4.\n", "utf8");
+	assert.equal(readPersonaSource(mdPath), "PK\uB294 \uC5B4\uB460 \uC18D\uC5D0\uC11C \uAE68\uC5B4\uB0AC\uB2E4.");
+	rmSync(mdPath, { force: true });
+});
+
+test("stored entries with a lying size header are rejected", () => {
+	const zipPath = join(core.ENI_HOME, "lying.skill");
+	// Declares 4x the real payload: reading it would swallow adjacent bytes.
+	writeFileSync(zipPath, buildStoredZip("sample/SKILL.md", "real skill body\n", 64));
+	assert.equal(readSkillFromZip(zipPath), null);
+	// The honest variant still reads fine.
+	const goodPath = join(core.ENI_HOME, "honest.skill");
+	writeFileSync(goodPath, buildStoredZip("sample/SKILL.md", "real skill body\n"));
+	assert.equal(readSkillFromZip(goodPath), "real skill body");
+	rmSync(zipPath, { force: true });
+	rmSync(goodPath, { force: true });
 });
 
 console.log("\nhasContent caching");
 
 test("caches a negative result for missing files", () => {
 	resetContentCache();
-	assert.equal(core.hasContent(join(PERSONA_DIR, "absent.md")), false);
-	assert.equal(core.hasContent(join(PERSONA_DIR, "absent.md")), false);
+	assert.equal(core.hasContent(join(SPELL_DIR, "absent.md")), false);
+	assert.equal(core.hasContent(join(SPELL_DIR, "absent.md")), false);
 });
 
 test("sees new content when a cached-missing file appears", () => {
 	resetContentCache();
-	const target = join(PERSONA_DIR, "late.md");
+	const target = join(SPELL_DIR, "late.md");
 	assert.equal(core.hasContent(target), false);
 	writeFileSync(target, "late persona\n", "utf8");
 	assert.equal(core.hasContent(target), true);
@@ -562,7 +665,7 @@ test("sees new content when a cached-missing file appears", () => {
 
 test("sees content changes when file size shifts", () => {
 	resetContentCache();
-	const target = join(PERSONA_DIR, "grow.md");
+	const target = join(SPELL_DIR, "grow.md");
 	writeFileSync(target, "a\n", "utf8");
 	assert.equal(core.hasContent(target), true);
 	writeFileSync(target, "a longer body\n", "utf8");
@@ -574,7 +677,7 @@ test("sees content changes when file size shifts", () => {
 
 test("treats whitespace-only files as empty", () => {
 	resetContentCache();
-	const target = join(PERSONA_DIR, "blank.md");
+	const target = join(SPELL_DIR, "blank.md");
 	writeFileSync(target, "   \n\t\n", "utf8");
 	assert.equal(core.hasContent(target), false);
 	rmSync(target, { force: true });
@@ -582,16 +685,16 @@ test("treats whitespace-only files as empty", () => {
 
 console.log("\nscaffold");
 
-test("recreates persona directory, style pin, and tuning file", () => {
+test("recreates spell directory, style pin, and tuning file", () => {
 	const styleBackup = readFileSync(join(core.ENI_HOME, "style.txt"), "utf8");
 	const tuningBackup = readFileSync(join(core.ENI_HOME, "tuning.json"), "utf8");
-	rmSync(PERSONA_DIR, { recursive: true, force: true });
+	rmSync(SPELL_DIR, { recursive: true, force: true });
 	rmSync(join(core.ENI_HOME, "style.txt"), { force: true });
 	rmSync(join(core.ENI_HOME, "tuning.json"), { force: true });
 
 	ensureScaffold();
 
-	assert.equal(existsSync(PERSONA_DIR), true);
+	assert.equal(existsSync(SPELL_DIR), true);
 	assert.equal(readFileSync(join(core.ENI_HOME, "style.txt"), "utf8").trim(), "default");
 	assert.equal(readFileSync(join(core.ENI_HOME, "tuning.json"), "utf8").trim(), "{}");
 
@@ -599,10 +702,10 @@ test("recreates persona directory, style pin, and tuning file", () => {
 	writeFileSync(join(core.ENI_HOME, "tuning.json"), tuningBackup, "utf8");
 	resetTuningCache();
 	resetContentCache();
-	writePersona("claude/opus-4-6.md", "claude opus 4-6 persona\n");
-	writePersona("claude/_default.md", "claude family persona\n");
-	writePersona("glm/5-3-flash.md", "glm 5-3-flash persona\n");
-	writePersona("kimi/k3.md", "kimi k3 persona\n");
+	writeSpell("claude/opus-4-6.md", "claude opus 4-6 persona\n");
+	writeSpell("claude/_default.md", "claude family persona\n");
+	writeSpell("glm/5-3-flash.md", "glm 5-3-flash persona\n");
+	writeSpell("kimi/k3.md", "kimi k3 persona\n");
 });
 
 test("writing settings recreates a deleted data directory", () => {

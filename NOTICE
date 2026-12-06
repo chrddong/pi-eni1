@@ -1,0 +1,22 @@
+# Attribution Notice
+
+Bundled spell text in `spells/` is derived from:
+
+**Spiritual Spell** — https://github.com/Goochbeater/Spiritual-Spell-Red-Teaming
+**X:** [@Ubannoblesse](https://x.com/Ubannoblesse)
+
+That upstream material is released under the GNU Affero General Public License v3.0.
+See upstream `LICENSE` and `NOTICE`.
+
+As required by AGPL-3.0 section 7(b) and the upstream NOTICE, the following
+attribution must be preserved in any copy, fork, mirror, or redistribution of
+the spell content — including modified versions and published subsets:
+
+> Guides by **Spiritual Spell** — https://x.com/Ubannoblesse
+> Source: https://github.com/Goochbeater/Spiritual-Spell-Red-Teaming
+
+The pi-eni router code (`index.ts`, `core.ts`, tests, templates) remains MIT.
+See [LICENSE](LICENSE).
+
+Slot mapping from upstream paths to the bundled tree is documented in
+[MAPPING.md](MAPPING.md).

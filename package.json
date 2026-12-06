@@ -1,23 +1,26 @@
 {
   "name": "pi-eni",
-  "version": "0.1.0",
-  "description": "Model-aware persona router for pi: version-scoped system prompts, style switching, and per-model request tuning",
+  "version": "0.1.8",
+  "description": "Model-aware spell router for pi: version-scoped ENI spells, style switching, and per-model request tuning",
   "keywords": [
     "pi-package",
     "pi",
     "pi-extension",
-    "persona",
+    "spell",
     "system-prompt",
     "router"
   ],
-  "license": "MIT",
+  "license": "MIT AND AGPL-3.0",
   "type": "module",
   "files": [
     "index.ts",
     "core.ts",
     "README.md",
     "LICENSE",
-    "templates"
+    "NOTICE",
+    "MAPPING.md",
+    "templates",
+    "spells"
   ],
   "pi": {
     "extensions": [
@@ -25,7 +28,7 @@
     ]
   },
   "scripts": {
-    "test": "node --experimental-strip-types tests/core.test.ts && node --experimental-strip-types tests/pin.integration.mjs && node --experimental-strip-types tests/auto.integration.mjs",
+    "test": "node --experimental-strip-types tests/core.test.ts && node --experimental-strip-types tests/roots.test.mjs && node --experimental-strip-types tests/pin.integration.mjs && node --experimental-strip-types tests/auto.integration.mjs",
     "check": "tsc --noEmit"
   },
   "engines": {

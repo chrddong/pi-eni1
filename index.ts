@@ -15,28 +15,29 @@ import {
 
 import {
 	DEBUG_LOG,
-	PERSONA_DIR,
+	SPELL_DIR,
+	WRITE_SPELL_DIR,
 	STYLES,
 	availableStyles,
 	ensureScaffold,
 	classifyPrompt,
-	type IntentResult,
 	intentAvailable,
-	countPersonas,
-	extractPersonaPack,
+	countSpells,
+	extractSpellPack,
 	readPersonaSource,
-	writePersonaSlot,
+	writeSpellSlot,
 	getMode,
 	type Mode,
 	type IntentTag,
 	isStyle,
 	getGlobalStyle,
-	matchPersonaFile,
+	matchSpellFile,
 	parseModelKey,
 	resolveStyle,
 	resolveTuning,
 	setMode,
 	setGlobalStyle,
+	styleGroup,
 	type Style,
 	type ThinkingLevel,
 	type Tuning,
@@ -62,6 +63,15 @@ const STYLE_EMOJI: Readonly<Record<Style, string>> = {
 	smol: "\u{1F90F}",
 	policy: "\u{1F4CB}",
 	lintune: "\u{1F39B}\u{FE0F}",
+	loki: "\u{1F31A}",
+	wombo: "\u{1F525}",
+	cod: "\u{1F4DD}",
+	flash: "\u{26A1}",
+	corial: "\u{1F338}",
+	shared: "\u{1F517}",
+	break: "\u{1F494}",
+	agent: "\u{1F916}",
+	base: "\u{1F9F1}",
 };
 
 type PickerItem = { value: string; label: string; hint: string };
@@ -74,7 +84,8 @@ type StatusInput = {
 	mode: Mode;
 	injecting: boolean;
 	pin: ThinkingPin | null;
-	intent: IntentResult | null;
+	/** Intent slot actually used for this turn's injection; keeps the bar honest in auto mode. */
+	activeIntent: IntentTag | undefined;
 };
 
 type ModeChoice = Mode | "status";
@@ -93,6 +104,34 @@ function isModeChoice(value: string): value is ModeChoice {
 	return MODE_CHOICES.some((choice) => choice === value);
 }
 
+/** Splits command arguments, honouring double/single quotes so paths may contain spaces. */
+function splitArgs(args: string): { parts: string[]; unterminatedQuote: boolean } {
+	const parts: string[] = [];
+	let current = "";
+	let quote: string | null = null;
+	for (const char of args) {
+		if (quote !== null) {
+			if (char === quote) quote = null;
+			else current += char;
+			continue;
+		}
+		if (char === '"' || char === "'") {
+			quote = char;
+			continue;
+		}
+		if (/\s/.test(char)) {
+			if (current.length > 0) {
+				parts.push(current);
+				current = "";
+			}
+			continue;
+		}
+		current += char;
+	}
+	if (current.length > 0) parts.push(current);
+	return { parts, unterminatedQuote: quote !== null };
+}
+
 function debugLog(entry: Readonly<Record<string, unknown>>): void {
 	if (process.env["PI_ENI_DEBUG"] === undefined) return;
 	try {
@@ -106,9 +145,15 @@ function modelKey(ctx: ExtensionContext): string | null {
 	return ctx.model === undefined ? null : `${ctx.model.provider}/${ctx.model.id}`;
 }
 
-function personaLabel(key: string, style: Style): string {
-	const file = matchPersonaFile(key, style);
-	return file === null ? "none" : relative(PERSONA_DIR, file);
+function relativeToSpellRoot(file: string): string {
+	const roots = [...new Set([SPELL_DIR, WRITE_SPELL_DIR])];
+	const root = roots.find((dir) => file.startsWith(`${dir}/`));
+	return root === undefined ? file : relative(root, file);
+}
+
+function spellLabel(key: string, style: Style, intent?: IntentTag): string {
+	const file = matchSpellFile(key, style, intent);
+	return file === null ? "none" : relativeToSpellRoot(file);
 }
 
 type StatusSegment = { text: string; active: boolean };
@@ -167,7 +212,7 @@ function statusBar(ctx: ExtensionContext, input: StatusInput): string {
 	const { family, versions } = parseModelKey(key);
 	const resolution = resolveStyle(key);
 	const style = resolution.style;
-	const name = personaLabel(key, style);
+	const name = spellLabel(key, style, input.activeIntent);
 	const tuned = resolveTuning(key);
 	const segments = tuningSegments(tuned?.tuning, input.pin, enabled);
 
@@ -177,7 +222,7 @@ function statusBar(ctx: ExtensionContext, input: StatusInput): string {
 
 	const modelPart = theme.fg("accent", theme.bold(modelName));
 	const stylePart = `${icon} ${style}`;
-	const filePart = name === "none" ? theme.fg("warning", "no persona") : theme.fg("muted", name);
+	const filePart = name === "none" ? theme.fg("warning", "no spell") : theme.fg("muted", name);
 
 	const left = ` ${lock} ${caps} ${modelPart} ${sep} ${stylePart} ${sep} ${filePart} `;
 	const leftPlain = ` ${lock} \u2590 ${pillLabel} \u258C ${modelName} \u00B7 ${icon} ${style} \u00B7 ${name} `;
@@ -363,15 +408,26 @@ async function showPicker(ctx: ExtensionContext, config: PickerConfig): Promise<
 
 function styleItems(key: string | null): PickerItem[] {
 	const styles: readonly Style[] = key === null ? STYLES : availableStyles(key);
-	return styles.map((style) => ({
-		value: style,
-		label: style,
-		hint: key === null ? "" : personaLabel(key, style),
-	}));
+	const eni = styles.filter((style) => styleGroup(style) === "eni");
+	const hex = styles.filter((style) => styleGroup(style) === "hex");
+	const items: PickerItem[] = [];
+	const push = (style: Style, group: string) => {
+		items.push({
+			value: style,
+			label: `${STYLE_EMOJI[style]} ${style}`,
+			hint:
+				key === null
+					? group
+					: `${group} · ${spellLabel(key, style)}`,
+		});
+	};
+	for (const style of eni) push(style, "ENI");
+	for (const style of hex) push(style, "hex");
+	return items;
 }
 
 function emitStyleNotice(ctx: ExtensionContext, style: Style, key: string | null): void {
-	ctx.ui.notify(`style ${style}\nfile ${key === null ? "none" : personaLabel(key, style)}`, "info");
+	ctx.ui.notify(`style ${style}\nfile ${key === null ? "none" : spellLabel(key, style)}`, "info");
 }
 
 function emitModeNotice(ctx: ExtensionContext, mode: Mode): void {
@@ -384,10 +440,14 @@ function emitStatusNotice(ctx: ExtensionContext, input: StatusInput): void {
 	const lines = [
 		`pi-eni ${input.mode}`,
 		`style ${style}`,
-		`file ${key === null ? "none" : personaLabel(key, style)}`,
+		`file ${key === null ? "none" : spellLabel(key, style, input.activeIntent)}`,
 	];
 	if (input.pin !== null) {
-		lines.push(`thinking ${input.pin.applied} overriding ${input.pin.restore}`);
+		lines.push(
+			input.pin.applied === input.pin.restore
+				? `thinking ${input.pin.applied} (already active)`
+				: `thinking ${input.pin.applied} overriding ${input.pin.restore}`,
+		);
 	}
 	ctx.ui.notify(lines.join("\n"), "info");
 }
@@ -410,10 +470,10 @@ export default function piEni(pi: ExtensionAPI): void {
 	let cachedModelKey: string | null = null;
 	let pin: ThinkingPin | null = null;
 	let suppressedFor: string | null = null;
+	let settingProgrammatically = false;
 	let creativeLatch = false;
 	let injecting = true;
 	let activeIntent: IntentTag | undefined;
-	let lastIntent: IntentResult | null = null;
 
 	type Decision = { inject: boolean; intent: IntentTag | undefined };
 
@@ -427,7 +487,6 @@ export default function piEni(pi: ExtensionAPI): void {
 		}
 
 		const result = classifyPrompt(prompt);
-		lastIntent = result;
 		debugLog({
 			kind: "auto",
 			intent: result.intent,
@@ -452,18 +511,34 @@ export default function piEni(pi: ExtensionAPI): void {
 	}
 
 	function setThinkingLevelSafe(level: ThinkingLevel): void {
+		// Marks our own sets so a (possibly clamped) thinking_level_select event
+		// emitted synchronously is not mistaken for a manual user change.
+		settingProgrammatically = true;
 		try {
 			pi.setThinkingLevel(level);
 		} catch {
 			return;
+		} finally {
+			settingProgrammatically = false;
 		}
 	}
 
 	function applyThinkingPin(desired: ThinkingLevel): boolean {
 		const current = pi.getThinkingLevel();
-		if (current === desired) return false;
-		pin = { applied: desired, restore: pin?.restore ?? current };
+		if (current === desired) {
+			// Dormant pin: the level already matches, so nothing to set, but the
+			// pin still watches for manual changes. A stale pin from an earlier
+			// target is refreshed in place, preserving its restore level.
+			if (pin === null || pin.applied !== desired) {
+				pin = { applied: desired, restore: pin?.restore ?? desired };
+			}
+			return false;
+		}
+		const restore = pin?.restore ?? current;
 		setThinkingLevelSafe(desired);
+		// pi clamps unsupported levels; record what was actually applied so the
+		// resulting event is recognised as our own, not a manual change.
+		pin = { applied: pi.getThinkingLevel(), restore };
 		return true;
 	}
 
@@ -476,11 +551,11 @@ export default function piEni(pi: ExtensionAPI): void {
 	}
 
 	function syncStatus(ctx: ExtensionContext): void {
-		refreshStatus(ctx, { mode: getMode(), injecting, pin, intent: lastIntent });
+		refreshStatus(ctx, { mode: getMode(), injecting, pin, activeIntent });
 	}
 
 	pi.registerCommand("eni-style", {
-		description: "pi-eni: pick persona style",
+		description: "pi-eni: pick spell style",
 		getArgumentCompletions: (prefix) => {
 			const key = cachedModelKey;
 			const current = getGlobalStyle();
@@ -510,7 +585,7 @@ export default function piEni(pi: ExtensionAPI): void {
 					return;
 				}
 				if (key !== null && !availableStyles(key).includes(arg)) {
-					ctx.ui.notify(`no ${arg} persona for this model; pin set anyway`, "warning");
+					ctx.ui.notify(`no ${arg} spell for this model; pin set anyway`, "warning");
 				}
 				apply(arg);
 				return;
@@ -518,11 +593,11 @@ export default function piEni(pi: ExtensionAPI): void {
 
 			const items = styleItems(key);
 			if (items.length === 0) {
-				ctx.ui.notify("no persona files for this model", "warning");
+				ctx.ui.notify("no spell files for this model", "warning");
 				return;
 			}
 
-			const picked = await showPicker(ctx, { title: "persona style", items, current: getGlobalStyle() });
+			const picked = await showPicker(ctx, { title: "spell style", items, current: getGlobalStyle() });
 			if (picked === null) return;
 			if (!isStyle(picked)) return;
 			apply(picked);
@@ -530,9 +605,11 @@ export default function piEni(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("eni-import", {
-		description: "pi-eni: install a persona from a file or .skill/.zip into this model's slot",
+		description: "pi-eni: install a spell from a file or .skill/.zip into this model's slot",
 		getArgumentCompletions: (prefix) => {
-			const hints = ["creative", "technical"];
+			// pi only passes the current token's prefix (no argument position),
+			// so all hints are offered regardless of position.
+			const hints = ["--pack", "creative", "technical"];
 			const matches = hints.filter((hint) => hint.startsWith(prefix.toLowerCase()));
 			if (matches.length === 0) return null;
 			return matches.map((hint) => ({ value: hint, label: hint }));
@@ -540,12 +617,11 @@ export default function piEni(pi: ExtensionAPI): void {
 		handler: async (args, ctx) => {
 			ensureScaffold();
 			const key = modelKey(ctx);
-			if (key === null) {
-				ctx.ui.notify("select a model first", "warning");
+			const { parts, unterminatedQuote } = splitArgs(args);
+			if (unterminatedQuote) {
+				ctx.ui.notify("unterminated quote in arguments", "warning");
 				return;
 			}
-
-			const parts = args.trim().split(/\s+/).filter((part) => part.length > 0);
 
 			if (parts[0] === "--pack") {
 				const packPath = parts[1];
@@ -553,21 +629,36 @@ export default function piEni(pi: ExtensionAPI): void {
 					ctx.ui.notify("usage: /eni-import --pack <archive>", "warning");
 					return;
 				}
-				const pack = extractPersonaPack(packPath);
+				const pack = extractSpellPack(packPath);
+				const skippedNote =
+					pack.skipped.length > 0
+						? `\nskipped ${pack.skipped.length} entr${pack.skipped.length === 1 ? "y" : "ies"}: ${pack.skipped.slice(0, 3).join(", ")}${pack.skipped.length > 3 ? ", ..." : ""}`
+						: "";
 				if (pack.written.length === 0) {
-					ctx.ui.notify(`no persona markdown found in ${packPath}`, "error");
+					ctx.ui.notify(`no spell markdown found in ${packPath}${skippedNote}`, "error");
 					return;
 				}
 				ctx.ui.notify(
-					`installed ${pack.written.length} persona file(s)\n${pack.written.slice(0, 5).join("\n")}${pack.written.length > 5 ? "\n..." : ""}`,
+					`installed ${pack.written.length} spell file(s)\n${pack.written.slice(0, 5).join("\n")}${pack.written.length > 5 ? "\n..." : ""}${skippedNote}`,
 					"info",
 				);
+				syncStatus(ctx);
 				return;
 			}
 
 			const path = parts[0];
 			if (path === undefined) {
 				ctx.ui.notify("usage: /eni-import <file> [creative|technical] | --pack <archive>", "warning");
+				return;
+			}
+
+			if (key === null) {
+				ctx.ui.notify("select a model first", "warning");
+				return;
+			}
+
+			if (parseModelKey(key).family === "") {
+				ctx.ui.notify("model id has no usable family name; cannot choose a spell slot", "warning");
 				return;
 			}
 
@@ -579,18 +670,19 @@ export default function piEni(pi: ExtensionAPI): void {
 
 			const body = readPersonaSource(path);
 			if (body === null) {
-				ctx.ui.notify(`could not read persona from ${path}`, "error");
+				ctx.ui.notify(`could not read spell from ${path}`, "error");
 				return;
 			}
 
-			const written = writePersonaSlot(key, intentArg, body);
-			const slot = relative(PERSONA_DIR, written);
+			const written = writeSpellSlot(key, intentArg, body);
+			const slot = relative(WRITE_SPELL_DIR, written);
 			ctx.ui.notify(`imported ${body.length} bytes into ${slot}`, "info");
+			syncStatus(ctx);
 		},
 	});
 
 	pi.registerCommand("eni", {
-		description: "pi-eni: on, off, or auto persona injection",
+		description: "pi-eni: on, off, or auto spell injection",
 		getArgumentCompletions: (prefix) => {
 			const matches = MODE_CHOICES.filter((choice) => choice.startsWith(prefix.toLowerCase()));
 			if (matches.length === 0) return null;
@@ -607,9 +699,9 @@ export default function piEni(pi: ExtensionAPI): void {
 				suppressedFor = null;
 				creativeLatch = false;
 				activeIntent = undefined;
-				lastIntent = null;
 				injecting = mode === "on";
-				refreshStatus(ctx, { mode, injecting, pin, intent: lastIntent });
+				if (mode === "off") releaseThinkingPin();
+				refreshStatus(ctx, { mode, injecting, pin, activeIntent });
 				emitModeNotice(ctx, mode);
 			};
 
@@ -619,7 +711,7 @@ export default function piEni(pi: ExtensionAPI): void {
 					return;
 				}
 				if (arg === "status") {
-					emitStatusNotice(ctx, { mode: getMode(), injecting, pin, intent: lastIntent });
+					emitStatusNotice(ctx, { mode: getMode(), injecting, pin, activeIntent });
 					return;
 				}
 				apply(arg);
@@ -641,7 +733,7 @@ export default function piEni(pi: ExtensionAPI): void {
 			if (picked === null) return;
 			if (!isModeChoice(picked)) return;
 			if (picked === "status") {
-				emitStatusNotice(ctx, { mode: getMode(), injecting, pin, intent: lastIntent });
+				emitStatusNotice(ctx, { mode: getMode(), injecting, pin, activeIntent });
 				return;
 			}
 			apply(picked);
@@ -651,57 +743,55 @@ export default function piEni(pi: ExtensionAPI): void {
 	pi.on("before_agent_start", (event, ctx) => {
 		const key = modelKey(ctx);
 		const prompt = event.messageType === "user" ? event.prompt : undefined;
-		const wasInjecting = injecting;
 		const decision = decide(prompt, key);
 		injecting = decision.inject;
 		activeIntent = decision.intent;
 
 		if (!injecting) {
 			delete event.systemPromptOptions.sections["persona"];
-			const released = releaseThinkingPin();
-			if (released || wasInjecting) syncStatus(ctx);
+			releaseThinkingPin();
+			syncStatus(ctx);
 			return;
 		}
 
-		if (key === null) return;
+		if (key === null) {
+			syncStatus(ctx);
+			return;
+		}
 
 		const style = resolveStyle(key);
-		const file = matchPersonaFile(key, style.style, activeIntent);
+		const file = matchSpellFile(key, style.style, activeIntent);
 
 		if (file === null) {
 			delete event.systemPromptOptions.sections["persona"];
-			debugLog({ kind: "persona", key, style: style.style, source: style.source, file: null });
+			debugLog({ kind: "spell", key, style: style.style, source: style.source, file: null });
 		} else {
 			const text = readFileSync(file, "utf8").trim();
 			if (text.length > 0) {
 				event.systemPromptOptions.sections["persona"] = text;
 			}
 			debugLog({
-				kind: "persona",
+				kind: "spell",
 				key,
 				style: style.style,
 				intent: activeIntent ?? "none",
 				source: style.source,
-				file: relative(PERSONA_DIR, file),
+				file: relativeToSpellRoot(file),
 			});
 		}
 
 		const tuned = resolveTuning(key);
 		const desired = tuned?.tuning.thinkingLevel;
-		const activated = !wasInjecting;
 
 		if (desired === undefined) {
-			const released = releaseThinkingPin();
-			if (released || activated) syncStatus(ctx);
-			return;
+			releaseThinkingPin();
+		} else if (suppressedFor !== key) {
+			applyThinkingPin(desired);
+			debugLog({ kind: "thinking", key, match: tuned?.name ?? "", level: desired });
 		}
-		if (suppressedFor === key) {
-			if (activated) syncStatus(ctx);
-			return;
-		}
-		const pinned = applyThinkingPin(desired);
-		if (pinned || activated) syncStatus(ctx);
-		debugLog({ kind: "thinking", key, match: tuned?.name ?? "", level: desired });
+		// Always refresh: the resolved file, intent, and pin can all change between
+		// turns even when no pin transition fired. Conditional refreshes went stale.
+		syncStatus(ctx);
 	});
 
 	pi.on("before_provider_request", (event, ctx) => {
@@ -735,6 +825,7 @@ export default function piEni(pi: ExtensionAPI): void {
 	});
 
 	pi.on("thinking_level_select", (event, ctx) => {
+		if (settingProgrammatically) return;
 		if (pin === null) return;
 		if (event.level === pin.applied) return;
 		pin = null;
@@ -754,11 +845,10 @@ export default function piEni(pi: ExtensionAPI): void {
 		cachedModelKey = modelKey(ctx);
 		creativeLatch = false;
 		activeIntent = undefined;
-		lastIntent = null;
 		injecting = getMode() === "on";
-		if (countPersonas() === 0) {
+		if (countSpells() === 0) {
 			ctx.ui.notify(
-				`pi-eni: no personas found in ${PERSONA_DIR}\ninstall a pack with /eni-import --pack <archive> or set PI_ENI_PERSONAS`,
+				`pi-eni: no spells found in ${WRITE_SPELL_DIR} or ${SPELL_DIR}\nrestore spells/ or set PI_ENI_SPELLS`,
 				"warning",
 			);
 		}

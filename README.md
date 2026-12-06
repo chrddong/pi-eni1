@@ -1,10 +1,11 @@
 # pi-eni
 
-Model-aware persona router for [pi](https://pi.dev).
+Model-aware spell router for [pi](https://pi.dev).
 
-Injects a persona into the system prompt based on the active model, picks the
+Injects a spell into the system prompt based on the active model, picks the
 right variant for that model version, and can pin request parameters per model
-family. Ships no persona content: you supply the text, pi-eni handles routing.
+family. Ships a mapped spell tree under `spells/` so a fresh install works
+with no download step. Override or extend that tree locally whenever you want.
 
 ## Install
 
@@ -43,7 +44,7 @@ pi-eni keeps its data in `$PI_ENI_HOME` (default `~/.pi/agent/pi-eni`):
 ├── style.txt               global style pin
 ├── tuning.json             per-model request tuning
 ├── debug.log               written only when PI_ENI_DEBUG=1
-└── personas/
+└── spells/
     ├── default.md          global fallback
     ├── claude/
     │   ├── opus-4-6.md             exact version
@@ -55,18 +56,22 @@ pi-eni keeps its data in `$PI_ENI_HOME` (default `~/.pi/agent/pi-eni`):
 
 `ensureScaffold()` creates the directories and empty `tuning.json` on first run.
 
-Persona lookup honours three locations, in order:
+Persona lookup reads two roots, in priority order:
 
-| Source | Path |
+| Priority | Path |
 | --- | --- |
-| `PI_ENI_PERSONAS` | explicit override |
-| bundled | `<package>/personas` when the directory exists |
-| user data | `$PI_ENI_HOME/personas` (default `~/.pi/agent/pi-eni/personas`) |
+| user data | `$PI_ENI_HOME/spells` (default `~/.pi/agent/pi-eni/spells`) — imports and packs land here |
+| bundled / override | `PI_ENI_SPELLS` if set, else `<package>/spells` when the directory exists |
 
-A package that ships a `personas/` directory therefore works with no setup step:
-install the package and the personas come with it. Config, mode, and tuning always
-stay in `$PI_ENI_HOME`, which keeps them writable when the package directory is
-read-only.
+The user tree always wins, so an imported spell takes effect immediately and
+shadows the bundled default for the whole resolution chain. The bundled tree
+is never written to: `/eni-import` targets the user tree even when the package
+directory is read-only, and imports survive package upgrades.
+
+A package that ships a `spells/` directory therefore works with no setup step:
+install the package and the spells come with it. Config, mode, tuning, and
+imports always stay in `$PI_ENI_HOME`, which keeps them writable when the
+package directory is read-only.
 
 ## Resolution
 
@@ -85,7 +90,7 @@ default.md
 ```
 
 The first file with non-whitespace content wins. Empty files are skipped, which
-lets you leave a slot blank to say "no dedicated persona for this version" and
+lets you leave a slot blank to say "no dedicated spell for this version" and
 still reach the family fallback.
 
 Model key normalization:
@@ -103,15 +108,15 @@ collapse relay naming into one directory per family.
 Every segment is reduced to `[a-z0-9_-]` before it becomes a path component, and
 segments that collapse to `.` or `..` are dropped. A model advertised by a relay
 as `..`, `a/b`, or `a;rm -rf b` therefore cannot reach a file outside
-`personas/`.
+`spells/`.
 
 ## Intent slots
 
 Besides `<version>.<style>.md`, a slot can carry an intent suffix:
 
 ```text
-personas/minimax/_default.creative.md    narrative policy
-personas/minimax/_default.technical.md   engineering policy
+spells/minimax/_default.creative.md    narrative policy
+spells/minimax/_default.technical.md   engineering policy
 ```
 
 Resolution with `intent=technical` and `style=lime`:
@@ -127,26 +132,42 @@ default.md
 ```
 
 Intent candidates are resolved before style and plain candidates. A family-level
-technical policy therefore wins over a version-specific narrative persona, which is
-what keeps coding turns free of persona voice on models that ship an engineering
+technical policy therefore wins over a version-specific narrative spell, which is
+what keeps coding turns free of spell voice on models that ship an engineering
 variant.
 
 In `auto` mode a technical prompt injects the technical slot when one exists for
 that model and skips injection otherwise, which keeps coding sessions free of
-persona voice on models that have no engineering variant. Combined with family
+spell voice on models that have no engineering variant. A creative prompt sets a
+latch: follow-up prompts that classify as unknown keep the creative spell until
+a technical prompt clears it, so multi-turn writing sessions do not drop the
+spell on short replies like "continue". Combined with family
 routing this covers the per-model policy pattern: MiniMax-style models can hold a
 narrative policy and an engineering policy side by side, while other families
-just keep their normal persona.
+just keep their normal spell.
 
 ## Styles
 
-A style is a tag on the filename. `STYLES` is a fixed enum:
+A style is a tag on the filename. Styles split into two groups in `/eni-style`:
 
-`default`, `lime`, `neptune`, `writer`, `lite`, `smol`, `policy`, `lintune`
+**ENI** — `default`, `lime`, `neptune`, `writer`, `lite`, `smol`, `policy`, `lintune`
 
-`default` means plain `<version>.md`. Any other style prefers
-`<version>.<style>.md` and falls back to plain when the styled file is absent,
-so switching styles never leaves a model with no persona.
+**hex** (non-ENI jailbreaks / techniques) — `loki`, `wombo`, `cod`, `flash`, `corial`, `shared`, `break`, `agent`, `base`
+
+`default` means plain `<version>.md` (ENI primary when one exists). Any other
+style prefers `<version>.<style>.md` and falls back to plain when the styled
+file is absent, so switching styles never leaves a model with no spell.
+
+Examples:
+
+```text
+spells/claude/opus-4-6.md           ENI primary
+spells/claude/opus-4-6.lime.md      ENI lime
+spells/claude/opus-4-6.loki.md      Loki
+spells/gpt/5.flash.md               Flash Thought
+spells/gpt/6-2.wombo.md             Wombo CoT Hijack
+spells/gemini/4-argon.wombo.md      Wombo
+```
 
 ## Request tuning
 
@@ -168,7 +189,7 @@ so switching styles never leaves a model with no persona.
 }
 ```
 
-Keys resolve through the same chain as personas (`glm/5-3-flash` → `glm/5-3` →
+Keys resolve through the same chain as spells (`glm/5-3-flash` → `glm/5-3` →
 `glm/5` → `glm` → `*`); the first match wins.
 
 | Field | Effect |
@@ -179,15 +200,16 @@ Keys resolve through the same chain as personas (`glm/5-3-flash` → `glm/5-3` �
 | `temperatureWithReasoning` | allow temperature while `reasoning_effort` is set |
 
 `thinkingLevel` is a pin, not a permanent override. pi-eni records the level that
-was active before the first pin and restores it when injection is switched off
-with `/eni off`, when the model stops having a tuning entry, on `/reload`, and on
-session shutdown.
+was active before the first pin and restores it the moment injection is switched
+off with `/eni off`, when the model stops having a tuning entry, on `/reload`,
+and on session shutdown.
 
 A manual level change wins. If you pick a level yourself through `/thinking`, a
 keybinding, or `pi.setThinkingLevel()`, pi-eni notices that the active level no
 longer matches its pin, drops the pin, and leaves your choice alone for the rest
 of that model selection. Switching models or running `/eni on|off` re-arms the
-pin.
+pin. A pin whose target already matches the current level is dormant: it changes
+nothing, but still watches for manual changes, so your choice wins there too.
 
 While the pin is active the status bar renders that segment in warning colour; a
 configured-but-inactive level stays dim.
@@ -203,14 +225,14 @@ parameters for reasoning models.
 | Command | Effect |
 | --- | --- |
 | `/eni` | searchable picker: on, off, auto, status |
-| `/eni on` | inject personas |
+| `/eni on` | inject spells |
 | `/eni off` | stop injecting, keep the bar visible |
 | `/eni auto` | inject only when the prompt reads as creative, or when the model has a technical slot |
 | `/eni status` | print state, style, and resolved file |
 | `/eni-style` | searchable picker of styles that have a file for this model |
 | `/eni-style lime` | set the global style directly; warns if the current model has no such file |
-| `/eni-import <file> [creative\|technical]` | install a persona from a markdown file or a `.skill`/`.zip` package into this model's family slot |
-| `/eni-import --pack <archive>` | install a whole persona tree from an archive, one command |
+| `/eni-import <file> [creative\|technical]` | install a spell from a markdown file or a `.skill`/`.zip` package into this model's family slot |
+| `/eni-import --pack <archive>` | install a whole spell tree from an archive, one command |
 
 The status bar follows the active pi theme and fills the full terminal width. The
 chip reports both the mode and whether this turn is actually injecting (`AUTO +`
@@ -232,28 +254,32 @@ disabled, so light and dark themes stay coherent.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PI_ENI_HOME` | `~/.pi/agent/pi-eni` | config, mode, tuning, logs |
-| `PI_ENI_PERSONAS` | bundled dir if present, else `$PI_ENI_HOME/personas` | persona files |
+| `PI_ENI_SPELLS` | bundled dir if present, else `$PI_ENI_HOME/spells` | spell files |
+| `PI_ENI_PERSONAS` | — | legacy alias for `PI_ENI_SPELLS` |
 | `PI_ENI_DEBUG` | unset | append routing decisions to `debug.log` |
 
 ## Development
 
 ```bash
 npm install
-npm test        # 49 core assertions + pin and auto routing integration runs
+npm test        # 72 core/root assertions + pin and auto routing integration runs
 npm run check   # tsc --noEmit, strict
 ```
 
 Tests set `PI_ENI_HOME` to a temp directory before importing, so they never touch
-your real persona data. The integration test loads `index.ts` through jiti, the
-same loader pi uses, so the `.js` → `.ts` import mapping behaves identically.
+your real spell data. `tests/roots.test.mjs` uses a separate bundled root to
+verify that imports land in the user tree and shadow bundled defaults. The
+integration tests load `index.ts` through jiti, the same loader pi uses, so the
+`.js` → `.ts` import mapping behaves identically.
 
 ## Architecture
 
 | File | Responsibility |
 | --- | --- |
-| `core.ts` | pure logic: path resolution, style and tuning lookup. Imports only `node:*` |
+| `core.ts` | pure logic: path resolution, style and tuning lookup, zip reading. Imports only `node:*` |
 | `index.ts` | pi glue: events, commands, picker UI, status bar |
-| `tests/core.test.ts` | exercises `core.ts` against a synthetic tree |
+| `tests/core.test.ts` | exercises `core.ts` against a synthetic tree, including corrupt/bomb zip guards |
+| `tests/roots.test.mjs` | verifies user-tree shadowing and that imports never touch the bundled tree |
 | `tests/pin.integration.mjs` | drives the real extension with a mocked pi API to check pin apply/release |
 | `tests/auto.integration.mjs` | checks auto mode routing across families and intents |
 
@@ -262,51 +288,72 @@ harness coupling.
 
 ## Persona content
 
-pi-eni routes text; it does not ship it. Populate `personas/` with whatever
-system-prompt text you want for each model and style.
+pi-eni ships a ready-to-use `spells/` tree derived from
+[Spiritual Spell Red Teaming](https://github.com/Goochbeater/Spiritual-Spell-Red-Teaming)
+(AGPL-3.0). Slot mapping lives in [MAPPING.md](MAPPING.md); attribution is in
+[NOTICE](NOTICE). Install the package and the spells come with it — no separate
+clone or pack download.
 
-For a quick start, `/eni-import` reads a persona from disk and writes it into the
-slot for the active model:
+The router still treats spell text as data. Replace, trim, or extend any slot
+under `spells/`, or point `PI_ENI_SPELLS` at your own tree.
+
+`/eni-import` reads a spell from disk and writes it into the slot for the
+active model:
 
 ```text
-/eni-import ./my-persona.md              -> personas/<family>/_default.md
-/eni-import ./my-persona.md creative     -> personas/<family>/_default.creative.md
-/eni-import ./policy.skill technical     -> personas/<family>/_default.technical.md
+/eni-import ./my-spell.md              -> $PI_ENI_HOME/spells/<family>/_default.md
+/eni-import ./my-spell.md creative     -> $PI_ENI_HOME/spells/<family>/_default.creative.md
+/eni-import ./policy.skill technical     -> $PI_ENI_HOME/spells/<family>/_default.technical.md
 ```
 
 `.skill` and `.zip` packages are read directly: pi-eni pulls `SKILL.md` out of the
 archive, so an Agent Skills package needs no manual unpacking. The command writes
-inside `personas/` only and refuses anything that resolves elsewhere.
+inside the user spell tree only, never the bundled package directory. Paths with
+spaces can be quoted: `/eni-import "./my spells/spell.md"`. Archives that cannot
+be parsed (corrupt entries, oversized payloads) are rejected with an error
+instead of being imported as raw bytes.
+
+Parser limitations, by design: ZIP64 archives are not supported (entries beyond
+the 10 MiB cap are rejected anyway), and backslash escapes inside quoted
+arguments are not interpreted — an unmatched quote is rejected with a warning.
 
 ### Persona packs
 
-A pack is an archive holding a persona tree, published by whoever owns that
-content. Install it in one command:
+Need a different tree? A pack is an archive holding spell markdown. Overlay it
+in one command:
 
 ```text
 /eni-import --pack ./eni-pack.zip
 ```
 
-Archive layout, with the `personas/` wrapper optional:
+Archive layout, with the `spells/` (or legacy `personas/`) wrapper optional:
 
 ```text
-personas/claude/opus-4-6.md
-personas/claude/_default.md
-personas/minimax/_default.creative.md
-personas/minimax/_default.technical.md
+spells/claude/opus-4-6.md
+spells/claude/_default.md
+spells/minimax/_default.creative.md
+spells/minimax/_default.technical.md
 ```
 
-Every `.md` entry lands under the persona directory, so `auto` mode, styles, and
-intent slots resolve immediately with no mapping step. Entries that are absolute,
-contain `..`, or are not Markdown are skipped and reported, so an archive cannot
-write outside `personas/`.
+Every `.md` entry lands under the user spell directory, so `auto` mode, styles,
+and intent slots resolve immediately with no mapping step. Entries that are
+absolute, contain `..`, or are not Markdown are skipped and reported, so an
+archive cannot write outside the spell tree. Corrupt deflate payloads and
+entries declaring more than 10 MiB uncompressed are skipped as well, so a
+malformed or hostile archive is reported instead of crashing the command.
 
-If a fresh install finds no personas at all, pi-eni says so once at startup and
-names both the directory it searched and the import command.
+If a broken install somehow finds no spells at all, pi-eni says so once at
+startup and names the directory it searched.
 
 Behaviour of the injected text is your responsibility, along with the terms of
 service of whichever provider you point it at.
 
+Operator notes (push prompts, surface guides) live in `spells/_meta/`; non-resolving upstream extras are under `spells/_meta/archive/` and are not injected.
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Router code (`index.ts`, `core.ts`, tests, templates): MIT. See [LICENSE](LICENSE).
+
+Bundled spell text under `spells/`: derived from Spiritual Spell Red Teaming
+(AGPL-3.0). See [NOTICE](NOTICE) and keep the attribution line when you
+redistribute those files.
