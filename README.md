@@ -1,5 +1,7 @@
 # pi-eni
 
+![pi-eni](docs/banner.png)
+
 Model-aware spell router for [pi](https://pi.dev).
 
 Injects a spell into the system prompt based on the active model, picks the
