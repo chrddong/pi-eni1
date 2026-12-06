@@ -1,6 +1,6 @@
 {
   "name": "pi-eni",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Model-aware spell router for pi & omo: version-scoped ENI spells, style switching, and per-model request tuning",
   "keywords": [
     "pi-package",
