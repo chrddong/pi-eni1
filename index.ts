@@ -194,12 +194,16 @@ function expandHome(raw: string): string {
 
 function relativeToSpellRoot(file: string): string {
 	const resolvedFile = resolve(file);
+	const isWin = process.platform === "win32";
 	for (const dir of LOOKUP_SPELL_DIRS) {
 		const resolvedDir = resolve(dir);
 		const prefix = resolvedDir.endsWith(sep) ? resolvedDir : `${resolvedDir}${sep}`;
-		if (resolvedFile.startsWith(prefix)) return relative(resolvedDir, resolvedFile);
+		const matches = isWin
+			? resolvedFile.toLowerCase().startsWith(prefix.toLowerCase())
+			: resolvedFile.startsWith(prefix);
+		if (matches) return relative(resolvedDir, resolvedFile).replace(/\\/g, "/");
 	}
-	return file;
+	return file.replace(/\\/g, "/");
 }
 
 function spellLabel(key: string, style: Style, intent?: IntentTag): string {
@@ -765,7 +769,7 @@ export default function piEni(pi: ExtensionAPI): void {
 				ctx.ui.notify(`could not write spell slot: ${reason}`, "error");
 				return;
 			}
-			const slot = relative(WRITE_SPELL_DIR, written);
+			const slot = relative(WRITE_SPELL_DIR, written).replace(/\\/g, "/");
 			const bytes = Buffer.byteLength(body, "utf8");
 			ctx.ui.notify(`imported ${bytes} bytes into ${slot}`, "info");
 			syncStatus(ctx);

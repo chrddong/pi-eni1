@@ -170,7 +170,7 @@ function check(name, cond, detail = "") {
   const last = notices.at(-1);
   check(
     "/eni-style warns when tuning overrides style",
-    last?.level === "warning" && last.msg.includes("tuning:claude") && last.msg.includes("opus-4-6.writer.md"),
+    last?.level === "warning" && last.msg.includes("tuning:claude") && last.msg.includes("claude/opus-4-6.writer.md"),
     JSON.stringify(last),
   );
   writeFileSync(join(home, "tuning.json"), "{}\n");
@@ -187,7 +187,9 @@ function check(name, cond, detail = "") {
   const importNotice = notices.at(-1);
   check(
     "/eni-import reports UTF-8 bytes",
-    importNotice?.level === "info" && importNotice.msg.includes(`${Buffer.byteLength(body, "utf8")} bytes`),
+    importNotice?.level === "info" &&
+      importNotice.msg.includes(`${Buffer.byteLength(body, "utf8")} bytes`) &&
+      importNotice.msg.includes("claude/_default.md"),
     JSON.stringify(importNotice),
   );
 

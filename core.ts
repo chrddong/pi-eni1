@@ -19,9 +19,21 @@ export const PERSONA_DIR = SPELL_DIR;
 export const BUNDLED_PERSONA_DIR = BUNDLED_SPELL_DIR;
 /** Imports and packs always land here, keeping the bundled package tree pristine. */
 export const WRITE_SPELL_DIR = join(ENI_HOME, "spells");
+const IS_WIN = process.platform === "win32";
+
+function isSamePath(a: string, b: string): boolean {
+	return IS_WIN ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function isWithinDir(file: string, dir: string): boolean {
+	const prefix = dir.endsWith(sep) ? dir : `${dir}${sep}`;
+	return IS_WIN ? file.toLowerCase().startsWith(prefix.toLowerCase()) : file.startsWith(prefix);
+}
+
 /** Lookup roots in priority order: user imports and edits shadow the bundled/override tree. */
-export const LOOKUP_SPELL_DIRS: readonly string[] =
-	SPELL_DIR === WRITE_SPELL_DIR ? [SPELL_DIR] : [WRITE_SPELL_DIR, SPELL_DIR];
+export const LOOKUP_SPELL_DIRS: readonly string[] = isSamePath(SPELL_DIR, WRITE_SPELL_DIR)
+	? [SPELL_DIR]
+	: [WRITE_SPELL_DIR, SPELL_DIR];
 export const TUNING_FILE = join(ENI_HOME, "tuning.json");
 export const STYLE_FILE = join(ENI_HOME, "style.txt");
 export const ENABLED_FILE = join(ENI_HOME, ".enabled");
@@ -749,9 +761,11 @@ function stripPackPrefix(name: string): string {
 }
 
 function safeRelative(name: string): string | null {
+	if (name.includes("\0")) return null;
 	const normalized = stripPackPrefix(name.replace(/\\/g, "/"));
 	if (normalized.length === 0) return null;
 	if (normalized.startsWith("/")) return null;
+	if (/^[a-zA-Z]:/.test(normalized)) return null;
 	if (normalized.includes("..")) return null;
 	if (!normalized.toLowerCase().endsWith(".md")) return null;
 	if (/(^|\/)SKILL\.md$/i.test(normalized)) return null;
@@ -780,7 +794,6 @@ export function extractSpellPack(zipPath: string, targetDir: string = WRITE_SPEL
 	}
 
 	const resolvedRoot = resolve(targetDir);
-	const rootPrefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
 	let totalBytes = 0;
 
 	for (const entry of entries) {
@@ -793,7 +806,7 @@ export function extractSpellPack(zipPath: string, targetDir: string = WRITE_SPEL
 			continue;
 		}
 		const destination = resolve(resolvedRoot, relativePath);
-		if (!destination.startsWith(rootPrefix)) {
+		if (!isWithinDir(destination, resolvedRoot)) {
 			result.skipped.push(entry.name);
 			continue;
 		}

@@ -8,7 +8,7 @@ import { createJiti } from "jiti";
 
 const home = mkdtempSync(join(tmpdir(), "pi-eni-omo-"));
 process.env.PI_ENI_HOME = home;
-process.env.PI_ENI_SPELLS = `${home}/spells`;
+process.env.PI_ENI_SPELLS = join(home, "spells");
 const p = join(home, "spells");
 mkdirSync(join(p, "glm"), { recursive: true });
 writeFileSync(join(p, "glm", "_default.md"), "glm SPELL-TEXT\n");

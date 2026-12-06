@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { deflateRawSync } from "node:zlib";
 
 const sandbox = mkdtempSync(join(tmpdir(), "pi-eni-test-"));
@@ -58,8 +58,12 @@ function test(name: string, fn: () => void): void {
 	}
 }
 
+function toPosix(path: string): string {
+	return path.replace(/\\/g, "/");
+}
+
 function rel(path: string): string {
-	return path.slice(SPELL_DIR.length + 1);
+	return toPosix(path.slice(SPELL_DIR.length + 1));
 }
 
 function writeSpell(relativePath: string, body: string): void {
@@ -448,26 +452,26 @@ test("reports intent slots per family", () => {
 
 test("intent slots win over style and plain slots", () => {
 	writeSpell("minimax/_default.creative.md", "minimax narrative policy\n");
-	assert.ok(matchSpellFile(`${RELAY_A}/minimax-m4`, "default", "creative")?.endsWith("minimax/_default.creative.md"));
-	assert.ok(matchSpellFile(`${RELAY_A}/minimax-m4`, "default", "technical")?.endsWith("minimax/_default.technical.md"));
-	assert.ok(matchSpellFile(`${RELAY_A}/minimax-m4`, "default")?.endsWith("minimax/_default.md"));
+	assert.ok(toPosix(matchSpellFile(`${RELAY_A}/minimax-m4`, "default", "creative") ?? "").endsWith("minimax/_default.creative.md"));
+	assert.ok(toPosix(matchSpellFile(`${RELAY_A}/minimax-m4`, "default", "technical") ?? "").endsWith("minimax/_default.technical.md"));
+	assert.ok(toPosix(matchSpellFile(`${RELAY_A}/minimax-m4`, "default") ?? "").endsWith("minimax/_default.md"));
 });
 
 test("intent slot beats a version-specific plain file", () => {
 	writeSpell("kimi/k3.md", "kimi narrative persona\n");
 	writeSpell("kimi/_default.technical.md", "kimi code policy\n");
 	const technical = matchSpellFile(`${RELAY_A}/kimi-k3`, "default", "technical");
-	assert.ok(technical !== null && technical.endsWith("kimi/_default.technical.md"));
+	assert.ok(technical !== null && toPosix(technical).endsWith("kimi/_default.technical.md"));
 	const creative = matchSpellFile(`${RELAY_A}/kimi-k3`, "default", "creative");
-	assert.ok(creative !== null && creative.endsWith("kimi/k3.md"));
+	assert.ok(creative !== null && toPosix(creative).endsWith("kimi/k3.md"));
 	const plain = matchSpellFile(`${RELAY_A}/kimi-k3`, "default");
-	assert.ok(plain !== null && plain.endsWith("kimi/k3.md"));
+	assert.ok(plain !== null && toPosix(plain).endsWith("kimi/k3.md"));
 });
 
 test("version intent slot beats family intent slot", () => {
 	writeSpell("kimi/k3.technical.md", "kimi k3 code policy\n");
 	const technical = matchSpellFile(`${RELAY_A}/kimi-k3`, "default", "technical");
-	assert.ok(technical !== null && technical.endsWith("kimi/k3.technical.md"));
+	assert.ok(technical !== null && toPosix(technical).endsWith("kimi/k3.technical.md"));
 });
 
 console.log("\nskill import");
@@ -525,13 +529,13 @@ test("returns null for unreadable sources", () => {
 
 test("writes into the family slot with an intent suffix", () => {
 	const written = writeSpellSlot(`${RELAY_A}/minimax-m4`, "technical", "code policy\n");
-	assert.ok(written.endsWith("minimax/_default.technical.md"));
+	assert.ok(toPosix(written).endsWith("minimax/_default.technical.md"));
 	assert.equal(matchSpellFile(`${RELAY_A}/minimax-m4`, "default", "technical"), written);
 });
 
 test("writes an un-suffixed slot without intent", () => {
 	const written = writeSpellSlot(`${RELAY_A}/importerfamily-v9`, undefined, "imported persona\n");
-	assert.ok(written.endsWith("importerfamily/_default.md"));
+	assert.ok(toPosix(written).endsWith("importerfamily/_default.md"));
 	assert.equal(matchSpellFile(`${RELAY_A}/importerfamily-v9`, "default"), written);
 });
 
@@ -595,7 +599,7 @@ test("installs a whole spell tree from an archive", () => {
 	]);
 	assert.deepEqual(pack.skipped, []);
 	assert.equal(countSpells(), before + 3);
-	assert.ok(matchSpellFile(`${RELAY_A}/packfamily-v1`, "default", "technical")?.endsWith("packfamily/_default.technical.md"));
+	assert.ok(toPosix(matchSpellFile(`${RELAY_A}/packfamily-v1`, "default", "technical") ?? "").endsWith("packfamily/_default.technical.md"));
 	rmSync(zipPath, { force: true });
 });
 
@@ -607,13 +611,17 @@ test("rejects archive entries that escape the spell directory", () => {
 			"packslip/v1.md": "safe\n",
 			"../escape.md": "nope\n",
 			"/absolute.md": "nope\n",
+			"C:/drive-abs.md": "nope\n",
+			"C:drive-rel.md": "nope\n",
+			"D:\\drive-bs.md": "nope\n",
+			"packslip/null\0.md": "nope\n",
 			"packslip/deep/../../escape2.md": "nope\n",
 			"packslip/notes.txt": "ignored\n",
 		}),
 	);
 	const pack = extractSpellPack(zipPath);
 	assert.deepEqual(pack.written, ["packslip/v1.md"]);
-	assert.equal(pack.skipped.length, 4);
+	assert.equal(pack.skipped.length, 8);
 	assert.equal(existsSync(join(core.ENI_HOME, "escape.md")), false);
 	assert.equal(existsSync(join(core.ENI_HOME, "..", "escape.md")), false);
 	rmSync(zipPath, { force: true });
@@ -641,9 +649,9 @@ test("supports relative targetDir in extractSpellPack", () => {
 	const zipPath = join(core.ENI_HOME, "rel.zip");
 	const absOut = join(core.ENI_HOME, "pack-rel-out");
 	const relOut = relative(process.cwd(), absOut);
-	const dottedOut = relOut.startsWith(".") ? relOut : `./${relOut}`;
+	const targetArg = isAbsolute(relOut) || relOut.startsWith(".") ? relOut : `./${relOut}`;
 	writeFileSync(zipPath, buildPackZip({ "spells/relfam/v1.md": "relative ok\n" }));
-	const pack = extractSpellPack(zipPath, dottedOut);
+	const pack = extractSpellPack(zipPath, targetArg);
 	assert.deepEqual(pack.written, ["relfam/v1.md"]);
 	assert.deepEqual(pack.skipped, []);
 	assert.equal(existsSync(join(absOut, "relfam", "v1.md")), true);
