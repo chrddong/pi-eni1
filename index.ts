@@ -1,13 +1,18 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { relative } from "node:path";
-import { DynamicBorder, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import {
+	DynamicBorder,
+	type BeforeAgentStartEvent,
+	type ExtensionAPI,
+	type ExtensionContext,
+	type Theme,
+} from "@earendil-works/pi-coding-agent";
 import {
 	Container,
 	Input,
 	Spacer,
 	Text,
 	fuzzyFilter,
-	getSelectPageIndex,
 	visibleWidth,
 	type KeybindingsManager,
 	type TUI,
@@ -143,6 +148,40 @@ function debugLog(entry: Readonly<Record<string, unknown>>): void {
 
 function modelKey(ctx: ExtensionContext): string | null {
 	return ctx.model === undefined ? null : `${ctx.model.provider}/${ctx.model.id}`;
+}
+
+// Hosts on an older extension API (omo) send before_agent_start without
+// `messageType` or `systemPromptOptions.sections`: user turns carry
+// `trigger: "prompt"`, and the spell goes back as a returned `systemPrompt`.
+type FlatBeforeAgentStart = { messageType?: string; trigger?: string; prompt?: unknown };
+
+function userPrompt(event: BeforeAgentStartEvent): string | undefined {
+	if (event.messageType === "user") return event.prompt;
+	const flat: FlatBeforeAgentStart = event;
+	if (flat.messageType !== undefined) return undefined;
+	const fromUser = flat.trigger === undefined || flat.trigger === "prompt";
+	return fromUser && typeof flat.prompt === "string" ? flat.prompt : undefined;
+}
+
+function promptSections(event: BeforeAgentStartEvent): Record<string, string> | undefined {
+	const options: { sections?: Record<string, string> } | undefined = event.systemPromptOptions;
+	return options?.sections;
+}
+
+// Local copy of pi-tui's helper: hosts that bundle an older pi-tui (omo) do not
+// export it, and a missing named export fails the whole extension load.
+function getSelectPageIndex(
+	kb: KeybindingsManager,
+	data: string,
+	selectedIndex: number,
+	itemCount: number,
+	pageSize: number,
+): number | undefined {
+	let direction: number;
+	if (kb.matches(data, "tui.select.pageUp")) direction = -1;
+	else if (kb.matches(data, "tui.select.pageDown")) direction = 1;
+	else return undefined;
+	return Math.max(0, Math.min(itemCount - 1, selectedIndex + direction * pageSize));
 }
 
 function relativeToSpellRoot(file: string): string {
@@ -742,13 +781,14 @@ export default function piEni(pi: ExtensionAPI): void {
 
 	pi.on("before_agent_start", (event, ctx) => {
 		const key = modelKey(ctx);
-		const prompt = event.messageType === "user" ? event.prompt : undefined;
-		const decision = decide(prompt, key);
+		const sections = promptSections(event);
+		const decision = decide(userPrompt(event), key);
 		injecting = decision.inject;
 		activeIntent = decision.intent;
+		let systemPrompt: string | undefined;
 
 		if (!injecting) {
-			delete event.systemPromptOptions.sections["persona"];
+			if (sections) delete sections["persona"];
 			releaseThinkingPin();
 			syncStatus(ctx);
 			return;
@@ -763,12 +803,13 @@ export default function piEni(pi: ExtensionAPI): void {
 		const file = matchSpellFile(key, style.style, activeIntent);
 
 		if (file === null) {
-			delete event.systemPromptOptions.sections["persona"];
+			if (sections) delete sections["persona"];
 			debugLog({ kind: "spell", key, style: style.style, source: style.source, file: null });
 		} else {
 			const text = readFileSync(file, "utf8").trim();
 			if (text.length > 0) {
-				event.systemPromptOptions.sections["persona"] = text;
+				if (sections) sections["persona"] = text;
+				else systemPrompt = `${event.systemPrompt}\n\n<persona>\n${text}\n</persona>`;
 			}
 			debugLog({
 				kind: "spell",
@@ -792,6 +833,7 @@ export default function piEni(pi: ExtensionAPI): void {
 		// Always refresh: the resolved file, intent, and pin can all change between
 		// turns even when no pin transition fired. Conditional refreshes went stale.
 		syncStatus(ctx);
+		return systemPrompt === undefined ? undefined : { systemPrompt };
 	});
 
 	pi.on("before_provider_request", (event, ctx) => {

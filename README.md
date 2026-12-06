@@ -19,6 +19,14 @@ or from npm:
 pi install npm:pi-eni
 ```
 
+It also loads in omo, which ships an older pi extension API (no
+`systemPromptOptions.sections`); pi-eni then returns the spell as a
+`systemPrompt` override instead:
+
+```bash
+omo install ./pi-eni
+```
+
 Local development:
 
 ```bash
