@@ -155,6 +155,56 @@ const statusText = notices.at(-1) ?? "";
 const statusOk = statusText.includes("thinking low (already active)");
 console.log(statusOk ? "PASS status: dormant pin shown as already active" : `FAIL status: ${statusText}`);
 
-const finalOk = allOk && clampOk && statusOk;
+// /eni auto must release an active pin immediately (enters idle state).
+await commands.get("eni").handler("off", ctx); // clear the dormant pin from the status test
+state.level = "high";
+await commands.get("eni").handler("on", ctx);
+event.systemPromptOptions.sections = {};
+fire("before_agent_start", event);
+const pinnedBeforeAuto = state.level === "low";
+await commands.get("eni").handler("auto", ctx);
+const autoReleaseOk = pinnedBeforeAuto && state.level === "high";
+console.log(autoReleaseOk ? "PASS auto: pin released immediately on /eni auto" : `FAIL auto: pinned=${pinnedBeforeAuto}, level=${state.level}`);
+
+// model_select must release an active pin immediately when switching to an untuned model,
+// and an unrelated thinking_level_select emitted after switch must not suppress re-arming.
+await commands.get("eni").handler("on", ctx);
+state.level = "high";
+event.systemPromptOptions.sections = {};
+fire("before_agent_start", event);
+const pinnedBeforeSwitch = state.level === "low";
+ctx.model = { provider: "relay", id: "claude-opus-4-6" };
+fire("model_select", {});
+const restoredOnSwitch = state.level === "high";
+// Simulate host emitting thinking_level_select during switch, then switching back to glm.
+fire("thinking_level_select", { level: "medium" });
+state.level = "medium";
+ctx.model = { provider: "relay", id: "glm-5.3-flash" };
+fire("model_select", {});
+event.systemPromptOptions.sections = {};
+fire("before_agent_start", event);
+const switchOk = pinnedBeforeSwitch && restoredOnSwitch && state.level === "low";
+console.log(switchOk ? "PASS model_select: pin released on switch and re-armed on return" : `FAIL model_select: before=${pinnedBeforeSwitch}, restored=${restoredOnSwitch}, return=${state.level}`);
+
+// session_start (/new or /resume) must release an active pin and clear suppressedFor.
+fire("thinking_level_select", { level: "max" }); // suppresses glm
+state.level = "max";
+fire("session_start", { reason: "new" });
+event.systemPromptOptions.sections = {};
+fire("before_agent_start", event);
+const sessionStartClearedSuppression = state.level === "low";
+fire("session_start", { reason: "new" }); // active pin must be released back to max
+const sessionStartOk = sessionStartClearedSuppression && state.level === "max";
+console.log(sessionStartOk ? "PASS session_start: clears suppression and releases active pin" : `FAIL session_start: cleared=${sessionStartClearedSuppression}, restored=${state.level}`);
+
+// Same-tick tuning.json size change must be noticed without manual resetTuningCache().
+writeFileSync(join(home, "tuning.json"), JSON.stringify({ glm: { thinkingLevel: "minimal", temperature: 0.2 } }));
+state.level = "high";
+event.systemPromptOptions.sections = {};
+fire("before_agent_start", event);
+const hotReloadOk = state.level === "minimal";
+console.log(hotReloadOk ? "PASS tuning cache: same-tick size change reloaded automatically" : `FAIL tuning cache: level=${state.level}`);
+
+const finalOk = allOk && clampOk && statusOk && autoReleaseOk && switchOk && sessionStartOk && hotReloadOk;
 rmSync(home, { recursive: true, force: true });
 process.exit(finalOk ? 0 : 1);

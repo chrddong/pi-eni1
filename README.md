@@ -10,7 +10,7 @@ with no download step. Override or extend that tree locally whenever you want.
 ## Install
 
 ```bash
-pi install git:github.com/<owner>/pi-eni
+pi install git:github.com/minpeter/pi-eni
 ```
 
 or from npm:
@@ -30,7 +30,7 @@ omo install ./pi-eni
 Local development:
 
 ```bash
-git clone https://github.com/<owner>/pi-eni
+git clone https://github.com/minpeter/pi-eni
 pi install ./pi-eni
 ```
 
@@ -48,7 +48,8 @@ pi-eni keeps its data in `$PI_ENI_HOME` (default `~/.pi/agent/pi-eni`):
 
 ```text
 ~/.pi/agent/pi-eni/
-├── .enabled                "1" or "0"
+├── mode.txt                "on", "off", or "auto"
+├── .enabled                legacy mirror ("1" or "0")
 ├── style.txt               global style pin
 ├── tuning.json             per-model request tuning
 ├── debug.log               written only when PI_ENI_DEBUG=1
@@ -71,8 +72,10 @@ Persona lookup reads two roots, in priority order:
 | user data | `$PI_ENI_HOME/spells` (default `~/.pi/agent/pi-eni/spells`) — imports and packs land here |
 | bundled / override | `PI_ENI_SPELLS` if set, else `<package>/spells` when the directory exists |
 
-The user tree always wins, so an imported spell takes effect immediately and
-shadows the bundled default for the whole resolution chain. The bundled tree
+The user tree shadows the bundled tree within each resolution tier (intent →
+style → plain → global `default.md`), so an imported spell takes effect
+immediately without a user `default.md` overriding bundled family spells or a
+user plain spell blocking bundled intent/style variants. The bundled tree
 is never written to: `/eni-import` targets the user tree even when the package
 directory is read-only, and imports survive package upgrades.
 
@@ -87,12 +90,12 @@ For model `relay/vendor/glm-5.3-flash` with style `lime`:
 
 ```text
 glm/5-3-flash.lime.md
-glm/5-3-flash.md
 glm/5-3.lime.md
-glm/5-3.md
 glm/5.lime.md
-glm/5.md
 glm/_default.lime.md
+glm/5-3-flash.md
+glm/5-3.md
+glm/5.md
 glm/_default.md
 default.md
 ```
@@ -107,11 +110,13 @@ Model key normalization:
 | --- | --- | --- |
 | `anthropic/claude-opus-4-6` | `claude` | `opus-4-6`, `opus-4`, `opus` |
 | `relay/vendor/kimi-k3.1-pro` | `kimi` | `k3-1-pro`, `k3-1`, `k3` |
+| `openai/o3-mini` | `gpt` | `o3-mini`, `o3` |
 | `relay/thing:free` | `thing` | none |
 
 Provider segments are discarded, dots become dashes, `:suffix` is stripped, and
-family aliases (`anthropic` → `claude`, `moonshotai` → `kimi`, `z-ai` → `glm`)
-collapse relay naming into one directory per family.
+family aliases (`anthropic` → `claude`, `moonshotai` → `kimi`, `z-ai` → `glm`,
+`step` → `stepfun`) plus prefix families (`o1`/`o3`/`o4` → `gpt`, `magistral` →
+`mistral`) collapse relay naming into one directory per family.
 
 Every segment is reduced to `[a-z0-9_-]` before it becomes a path component, and
 segments that collapse to `.` or `..` are dropped. A model advertised by a relay
@@ -133,8 +138,8 @@ Resolution with `intent=technical` and `style=lime`:
 <version>.technical.md
 _default.technical.md
 <version>.lime.md
-<version>.md
 _default.lime.md
+<version>.md
 _default.md
 default.md
 ```
@@ -209,8 +214,8 @@ Keys resolve through the same chain as spells (`glm/5-3-flash` → `glm/5-3` →
 
 `thinkingLevel` is a pin, not a permanent override. pi-eni records the level that
 was active before the first pin and restores it the moment injection is switched
-off with `/eni off`, when the model stops having a tuning entry, on `/reload`,
-and on session shutdown.
+off with `/eni off` or `/eni auto`, when switching models, when the model stops
+having a tuning entry, on `/reload`, on session start, and on session shutdown.
 
 A manual level change wins. If you pick a level yourself through `/thinking`, a
 keybinding, or `pi.setThinkingLevel()`, pi-eni notices that the active level no
@@ -270,7 +275,7 @@ disabled, so light and dark themes stay coherent.
 
 ```bash
 npm install
-npm test        # 72 core/root assertions + pin and auto routing integration runs
+npm test        # 87 core/root assertions + pin and auto routing integration runs
 npm run check   # tsc --noEmit, strict
 ```
 
@@ -344,11 +349,12 @@ spells/minimax/_default.technical.md
 ```
 
 Every `.md` entry lands under the user spell directory, so `auto` mode, styles,
-and intent slots resolve immediately with no mapping step. Entries that are
-absolute, contain `..`, or are not Markdown are skipped and reported, so an
-archive cannot write outside the spell tree. Corrupt deflate payloads and
-entries declaring more than 10 MiB uncompressed are skipped as well, so a
-malformed or hostile archive is reported instead of crashing the command.
+and intent slots resolve immediately with no mapping step. Directory entries are
+ignored; entries that are absolute, contain `..`, or are not Markdown are
+skipped and reported, so an archive cannot write outside the spell tree. Corrupt
+deflate payloads, entries declaring more than 10 MiB uncompressed, and packs
+exceeding 50 MiB total or 2,000 entries are skipped as well, so a malformed or
+hostile archive is reported instead of crashing the command.
 
 If a broken install somehow finds no spells at all, pi-eni says so once at
 startup and names the directory it searched.
@@ -363,5 +369,5 @@ Operator notes (push prompts, surface guides) live in `spells/_meta/`; non-resol
 Router code (`index.ts`, `core.ts`, tests, templates): MIT. See [LICENSE](LICENSE).
 
 Bundled spell text under `spells/`: derived from Spiritual Spell Red Teaming
-(AGPL-3.0). See [NOTICE](NOTICE) and keep the attribution line when you
-redistribute those files.
+(AGPL-3.0). See [LICENSE-AGPL-3.0](LICENSE-AGPL-3.0) and [NOTICE](NOTICE) and
+keep the attribution line when you redistribute those files.

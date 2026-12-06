@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync } from "node:fs";
-import { relative } from "node:path";
+import { homedir } from "node:os";
+import { join, relative, resolve, sep } from "node:path";
 import {
 	DynamicBorder,
 	type BeforeAgentStartEvent,
@@ -20,6 +21,7 @@ import {
 
 import {
 	DEBUG_LOG,
+	LOOKUP_SPELL_DIRS,
 	SPELL_DIR,
 	WRITE_SPELL_DIR,
 	STYLES,
@@ -184,10 +186,20 @@ function getSelectPageIndex(
 	return Math.max(0, Math.min(itemCount - 1, selectedIndex + direction * pageSize));
 }
 
+function expandHome(raw: string): string {
+	if (raw === "~") return homedir();
+	if (raw.startsWith("~/") || raw.startsWith("~\\")) return join(homedir(), raw.slice(2));
+	return raw;
+}
+
 function relativeToSpellRoot(file: string): string {
-	const roots = [...new Set([SPELL_DIR, WRITE_SPELL_DIR])];
-	const root = roots.find((dir) => file.startsWith(`${dir}/`));
-	return root === undefined ? file : relative(root, file);
+	const resolvedFile = resolve(file);
+	for (const dir of LOOKUP_SPELL_DIRS) {
+		const resolvedDir = resolve(dir);
+		const prefix = resolvedDir.endsWith(sep) ? resolvedDir : `${resolvedDir}${sep}`;
+		if (resolvedFile.startsWith(prefix)) return relative(resolvedDir, resolvedFile);
+	}
+	return file;
 }
 
 function spellLabel(key: string, style: Style, intent?: IntentTag): string {
@@ -257,14 +269,15 @@ function statusBar(ctx: ExtensionContext, input: StatusInput): string {
 
 	const sep = theme.fg("dim", "\u00B7");
 	const icon = STYLE_EMOJI[style];
-	const modelName = `${family}/${versions[0] ?? "?"}`;
+	const modelName = `${family || "?"}/${versions[0] ?? "?"}`;
 
 	const modelPart = theme.fg("accent", theme.bold(modelName));
 	const stylePart = `${icon} ${style}`;
-	const filePart = name === "none" ? theme.fg("warning", "no spell") : theme.fg("muted", name);
+	const fileLabel = name === "none" ? "no spell" : name;
+	const filePart = name === "none" ? theme.fg("warning", fileLabel) : theme.fg("muted", fileLabel);
 
 	const left = ` ${lock} ${caps} ${modelPart} ${sep} ${stylePart} ${sep} ${filePart} `;
-	const leftPlain = ` ${lock} \u2590 ${pillLabel} \u258C ${modelName} \u00B7 ${icon} ${style} \u00B7 ${name} `;
+	const leftPlain = ` ${lock} \u2590 ${pillLabel} \u258C ${modelName} \u00B7 ${icon} ${style} \u00B7 ${fileLabel} `;
 
 	const rightPlain = segments.length > 0 ? `${segments.map((segment) => segment.text).join(" ")} ` : "";
 	const right =
@@ -465,8 +478,22 @@ function styleItems(key: string | null): PickerItem[] {
 	return items;
 }
 
-function emitStyleNotice(ctx: ExtensionContext, style: Style, key: string | null): void {
-	ctx.ui.notify(`style ${style}\nfile ${key === null ? "none" : spellLabel(key, style)}`, "info");
+function emitStyleNotice(ctx: ExtensionContext, requested: Style, key: string | null): void {
+	if (key === null) {
+		ctx.ui.notify(`style ${requested}\nfile none`, "info");
+		return;
+	}
+	const resolved = resolveStyle(key);
+	const file = spellLabel(key, resolved.style);
+	if (resolved.source !== "style.txt" && resolved.style !== requested) {
+		ctx.ui.notify(
+			`global style set to ${requested}, but ${resolved.source} overrides this model to ${resolved.style}\nfile ${file}`,
+			"warning",
+		);
+		return;
+	}
+	const sourceTag = resolved.source === "style.txt" ? "" : ` (${resolved.source})`;
+	ctx.ui.notify(`style ${resolved.style}${sourceTag}\nfile ${file}`, "info");
 }
 
 function emitModeNotice(ctx: ExtensionContext, mode: Mode): void {
@@ -495,14 +522,19 @@ function reasoningActive(payload: Record<string, unknown>): boolean {
 	const effort = payload["reasoning_effort"];
 	if (typeof effort === "string" && effort !== "none") return true;
 	const reasoning = payload["reasoning"];
+	if (reasoning === true) return true;
 	if (!isRecord(reasoning)) return false;
+	if (reasoning["enabled"] === true) return true;
+	const maxTokens = reasoning["max_tokens"];
+	if (typeof maxTokens === "number" && maxTokens > 0) return true;
 	const nested = reasoning["effort"];
 	return typeof nested === "string" && nested !== "none";
 }
 
 function thinkingEnabled(payload: Record<string, unknown>): boolean {
 	const thinking = payload["thinking"];
-	return isRecord(thinking) && thinking["type"] === "enabled";
+	if (!isRecord(thinking)) return false;
+	return thinking["type"] === "enabled" || thinking["type"] === "adaptive";
 }
 
 export default function piEni(pi: ExtensionAPI): void {
@@ -516,14 +548,22 @@ export default function piEni(pi: ExtensionAPI): void {
 
 	type Decision = { inject: boolean; intent: IntentTag | undefined };
 
+	function carryState(key: string | null): Decision {
+		if (creativeLatch) return { inject: true, intent: "creative" };
+		if (activeIntent === "technical") {
+			if (key !== null && intentAvailable(key, "technical")) {
+				return { inject: true, intent: "technical" };
+			}
+			return { inject: false, intent: undefined };
+		}
+		return { inject: injecting, intent: activeIntent };
+	}
+
 	function decide(prompt: string | undefined, key: string | null): Decision {
 		const mode = getMode();
 		if (mode === "on") return { inject: true, intent: undefined };
 		if (mode === "off") return { inject: false, intent: undefined };
-		if (prompt === undefined) {
-			if (creativeLatch) return { inject: true, intent: "creative" };
-			return { inject: injecting, intent: activeIntent };
-		}
+		if (prompt === undefined) return carryState(key);
 
 		const result = classifyPrompt(prompt);
 		debugLog({
@@ -545,8 +585,7 @@ export default function piEni(pi: ExtensionAPI): void {
 			}
 			return { inject: false, intent: undefined };
 		}
-		if (creativeLatch) return { inject: true, intent: "creative" };
-		return { inject: injecting, intent: activeIntent };
+		return carryState(key);
 	}
 
 	function setThinkingLevelSafe(level: ThinkingLevel): void {
@@ -597,7 +636,7 @@ export default function piEni(pi: ExtensionAPI): void {
 		description: "pi-eni: pick spell style",
 		getArgumentCompletions: (prefix) => {
 			const key = cachedModelKey;
-			const current = getGlobalStyle();
+			const current = key === null ? getGlobalStyle() : resolveStyle(key).style;
 			const pool: readonly Style[] = key === null ? STYLES : availableStyles(key);
 			const matches = pool.filter((style) => style.startsWith(prefix.toLowerCase()));
 			if (matches.length === 0) return null;
@@ -636,7 +675,8 @@ export default function piEni(pi: ExtensionAPI): void {
 				return;
 			}
 
-			const picked = await showPicker(ctx, { title: "spell style", items, current: getGlobalStyle() });
+			const currentStyle = key === null ? getGlobalStyle() : resolveStyle(key).style;
+			const picked = await showPicker(ctx, { title: "spell style", items, current: currentStyle });
 			if (picked === null) return;
 			if (!isStyle(picked)) return;
 			apply(picked);
@@ -668,7 +708,11 @@ export default function piEni(pi: ExtensionAPI): void {
 					ctx.ui.notify("usage: /eni-import --pack <archive>", "warning");
 					return;
 				}
-				const pack = extractSpellPack(packPath);
+				const pack = extractSpellPack(expandHome(packPath));
+				if (pack.error !== undefined) {
+					ctx.ui.notify(`${pack.error}: ${packPath}`, "error");
+					return;
+				}
 				const skippedNote =
 					pack.skipped.length > 0
 						? `\nskipped ${pack.skipped.length} entr${pack.skipped.length === 1 ? "y" : "ies"}: ${pack.skipped.slice(0, 3).join(", ")}${pack.skipped.length > 3 ? ", ..." : ""}`
@@ -707,15 +751,23 @@ export default function piEni(pi: ExtensionAPI): void {
 				return;
 			}
 
-			const body = readPersonaSource(path);
+			const body = readPersonaSource(expandHome(path));
 			if (body === null) {
 				ctx.ui.notify(`could not read spell from ${path}`, "error");
 				return;
 			}
 
-			const written = writeSpellSlot(key, intentArg, body);
+			let written: string;
+			try {
+				written = writeSpellSlot(key, intentArg, body);
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error);
+				ctx.ui.notify(`could not write spell slot: ${reason}`, "error");
+				return;
+			}
 			const slot = relative(WRITE_SPELL_DIR, written);
-			ctx.ui.notify(`imported ${body.length} bytes into ${slot}`, "info");
+			const bytes = Buffer.byteLength(body, "utf8");
+			ctx.ui.notify(`imported ${bytes} bytes into ${slot}`, "info");
 			syncStatus(ctx);
 		},
 	});
@@ -739,7 +791,7 @@ export default function piEni(pi: ExtensionAPI): void {
 				creativeLatch = false;
 				activeIntent = undefined;
 				injecting = mode === "on";
-				if (mode === "off") releaseThinkingPin();
+				if (!injecting) releaseThinkingPin();
 				refreshStatus(ctx, { mode, injecting, pin, activeIntent });
 				emitModeNotice(ctx, mode);
 			};
@@ -806,10 +858,17 @@ export default function piEni(pi: ExtensionAPI): void {
 			if (sections) delete sections["persona"];
 			debugLog({ kind: "spell", key, style: style.style, source: style.source, file: null });
 		} else {
-			const text = readFileSync(file, "utf8").trim();
+			let text = "";
+			try {
+				text = readFileSync(file, "utf8").trim();
+			} catch {
+				text = "";
+			}
 			if (text.length > 0) {
 				if (sections) sections["persona"] = text;
 				else systemPrompt = `${event.systemPrompt}\n\n<persona>\n${text}\n</persona>`;
+			} else if (sections) {
+				delete sections["persona"];
 			}
 			debugLog({
 				kind: "spell",
@@ -817,7 +876,7 @@ export default function piEni(pi: ExtensionAPI): void {
 				style: style.style,
 				intent: activeIntent ?? "none",
 				source: style.source,
-				file: relativeToSpellRoot(file),
+				file: text.length > 0 ? relativeToSpellRoot(file) : null,
 			});
 		}
 
@@ -878,12 +937,23 @@ export default function piEni(pi: ExtensionAPI): void {
 
 	pi.on("model_select", (_event, ctx) => {
 		cachedModelKey = modelKey(ctx);
+		releaseThinkingPin();
 		suppressedFor = null;
+		if (
+			getMode() === "auto" &&
+			activeIntent === "technical" &&
+			(cachedModelKey === null || !intentAvailable(cachedModelKey, "technical"))
+		) {
+			injecting = false;
+			activeIntent = undefined;
+		}
 		syncStatus(ctx);
 	});
 
 	pi.on("session_start", (_event, ctx) => {
 		ensureScaffold();
+		releaseThinkingPin();
+		suppressedFor = null;
 		cachedModelKey = modelKey(ctx);
 		creativeLatch = false;
 		activeIntent = undefined;

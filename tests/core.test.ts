@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { deflateRawSync } from "node:zlib";
 
 const sandbox = mkdtempSync(join(tmpdir(), "pi-eni-test-"));
 process.env["PI_ENI_HOME"] = sandbox;
@@ -44,7 +45,10 @@ let failed = 0;
 
 function test(name: string, fn: () => void): void {
 	try {
-		fn();
+		const result: unknown = fn();
+		if (result instanceof Promise) {
+			throw new Error("async test callback is not supported by sync runner");
+		}
 		passed += 1;
 		console.log(`  ok   ${name}`);
 	} catch (error) {
@@ -111,17 +115,41 @@ test("uses last path segment", () => {
 });
 
 test("applies family aliases", () => {
-	assert.equal(parseModelKey("anthropic/claude-3-5-haiku").family, "claude");
-	assert.equal(parseModelKey("openai/gpt-4o").family, "gpt");
-	assert.equal(parseModelKey("google/gemini-2.5-pro").family, "gemini");
-	assert.equal(parseModelKey("moonshotai/kimi-k3").family, "kimi");
-	assert.equal(parseModelKey("z-ai/glm-4.7").family, "glm");
+	assert.deepEqual(parseModelKey("relay/anthropic-claude-4"), { family: "claude", versions: ["4"] });
+	assert.deepEqual(parseModelKey("relay/openai-gpt-5"), { family: "gpt", versions: ["5"] });
+	assert.deepEqual(parseModelKey("relay/google-gemini-2.5-pro"), {
+		family: "gemini",
+		versions: ["2-5-pro", "2-5", "2"],
+	});
+	assert.deepEqual(parseModelKey("relay/moonshotai-k3"), { family: "kimi", versions: ["k3"] });
+	assert.deepEqual(parseModelKey("relay/z-ai-glm-5.3"), { family: "glm", versions: ["5-3", "5"] });
+	assert.deepEqual(parseModelKey("relay/z-ai-5.3"), { family: "glm", versions: ["5-3", "5"] });
+	assert.deepEqual(parseModelKey("stepfun/step-5"), { family: "stepfun", versions: ["5"] });
+});
+
+test("maps prefix families while preserving version prefix", () => {
+	assert.deepEqual(parseModelKey("openai/o3"), { family: "gpt", versions: ["o3"] });
+	assert.deepEqual(parseModelKey("openai/o3-mini"), { family: "gpt", versions: ["o3-mini", "o3"] });
+	assert.deepEqual(parseModelKey("openai/o1"), { family: "gpt", versions: ["o1"] });
+	assert.deepEqual(parseModelKey("mistralai/magistral-medium"), {
+		family: "mistral",
+		versions: ["magistral-medium", "magistral"],
+	});
 });
 
 test("handles id without dash", () => {
 	const parsed = parseModelKey(`${RELAY_C}/deepseek`);
 	assert.equal(parsed.family, "deepseek");
 	assert.deepEqual(parsed.versions, []);
+});
+
+test("does not collide with Object prototype keys", () => {
+	assert.deepEqual(parseModelKey("relay/constructor-1"), { family: "constructor", versions: ["1"] });
+	assert.deepEqual(parseModelKey("relay/toString"), { family: "tostring", versions: [] });
+});
+
+test("drops empty sanitized version segments", () => {
+	assert.deepEqual(parseModelKey("relay/claude-!@#"), { family: "claude", versions: [] });
 });
 
 console.log("\nisStyle");
@@ -144,21 +172,30 @@ test("default style lists plain files then fallbacks", () => {
 	);
 });
 
-test("styled variants interleave before plain", () => {
+test("styled variants precede plain fallbacks", () => {
 	assert.deepEqual(
 		spellCandidates(`${RELAY_A}/claude-opus-4-6`, "lime").map(rel),
 		[
 			"claude/opus-4-6.lime.md",
-			"claude/opus-4-6.md",
 			"claude/opus-4.lime.md",
-			"claude/opus-4.md",
 			"claude/opus.lime.md",
-			"claude/opus.md",
 			"claude/_default.lime.md",
+			"claude/opus-4-6.md",
+			"claude/opus-4.md",
+			"claude/opus.md",
 			"claude/_default.md",
 			"default.md",
 		],
 	);
+});
+
+test("omits family paths when parsed family is empty", () => {
+	assert.deepEqual(spellCandidates("relay/..", "default").map(rel), ["default.md"]);
+	assert.deepEqual(spellCandidates("relay/..", "lime", "technical").map(rel), ["default.md"]);
+	assert.deepEqual(styleSpecificCandidates("relay/..", "default").map(rel), ["default.md"]);
+	assert.deepEqual(styleSpecificCandidates("relay/..", "lime"), []);
+	assert.equal(intentAvailable("relay/..", "technical"), false);
+	assert.deepEqual(tuningCandidates("relay/.."), ["*"]);
 });
 
 console.log("\nstyleSpecificCandidates");
@@ -264,6 +301,35 @@ test("per-key style override wins over global pin", () => {
 	writeTuning('{"glm":{"temperature":0.1,"thinkingLevel":"low"}}');
 });
 
+test("ignores null, malformed entries, and prototype keys in tuning.json", () => {
+	writeTuning("null");
+	assert.equal(resolveTuning(`${RELAY_C}/glm-5.3-flash`), null);
+
+	writeTuning(
+		JSON.stringify({
+			glm: null,
+			claude: { temperature: "hot", thinkingLevel: "ultra", style: "nope", temperatureWithReasoning: "yes" },
+			kimi: { temperature: -0.5, thinkingLevel: "low" },
+		}),
+	);
+	assert.equal(resolveTuning(`${RELAY_C}/glm-5.3-flash`), null);
+	assert.equal(resolveTuning(`${RELAY_A}/claude-opus-4-6`), null);
+	assert.equal(resolveTuning("relay/constructor-1"), null);
+	const kimi = resolveTuning(`${RELAY_C}/kimi-k3`);
+	assert.deepEqual(kimi, { name: "kimi", tuning: { thinkingLevel: "low" } });
+
+	writeTuning('{"glm":{"temperature":0.1,"thinkingLevel":"low"}}');
+});
+
+test("invalidates tuning cache when file size shifts in the same tick", () => {
+	writeFileSync(join(sandbox, "tuning.json"), '{"glm":{"temperature":0.1}}', "utf8");
+	resetTuningCache();
+	assert.equal(resolveTuning(`${RELAY_C}/glm-5.3-flash`)?.tuning.temperature, 0.1);
+	writeFileSync(join(sandbox, "tuning.json"), '{"glm":{"temperature":0.25,"thinkingLevel":"low"}}', "utf8");
+	assert.equal(resolveTuning(`${RELAY_C}/glm-5.3-flash`)?.tuning.temperature, 0.25);
+	writeTuning('{"glm":{"temperature":0.1,"thinkingLevel":"low"}}');
+});
+
 console.log("\nstyled fixture detection");
 
 const fixtureFamily = "fixturefamily";
@@ -288,6 +354,13 @@ try {
 	test("removing styled file drops the style", () => {
 		rmSync(join(SPELL_DIR, fixtureFamily, "v1.lime.md"), { force: true });
 		assert.deepEqual(availableStyles(`${RELAY_A}/${fixtureFamily}-v1`), ["default"]);
+	});
+
+	test("family styled file wins over version plain file for its style", () => {
+		writeSpell(`${fixtureFamily}/_default.loki.md`, "fixture loki\n");
+		assert.ok(availableStyles(`${RELAY_A}/${fixtureFamily}-v1`).includes("loki"));
+		const file = matchSpellFile(`${RELAY_A}/${fixtureFamily}-v1`, "loki");
+		assert.ok(file !== null && rel(file) === `${fixtureFamily}/_default.loki.md`);
 	});
 } finally {
 	rmSync(join(SPELL_DIR, fixtureFamily), { recursive: true, force: true });
@@ -351,6 +424,15 @@ test("returns unknown for neutral or ambiguous input", () => {
 	assert.equal(classifyPrompt("hey").intent, "unknown");
 	assert.equal(classifyPrompt("").intent, "unknown");
 	assert.equal(classifyPrompt("write and test it").intent, "technical");
+});
+
+test("does not double-count endpoint or cancel script signals", () => {
+	const endpoint = classifyPrompt("endpoint");
+	assert.equal(endpoint.intent, "technical");
+	assert.equal(endpoint.technicalScore, 2);
+	assert.deepEqual(endpoint.hits, ["endpoint"]);
+	assert.equal(classifyPrompt("fix this script").intent, "technical");
+	assert.equal(classifyPrompt("write a screenplay").intent, "creative");
 });
 
 console.log("\nintentAvailable");
@@ -537,6 +619,48 @@ test("rejects archive entries that escape the spell directory", () => {
 	rmSync(zipPath, { force: true });
 });
 
+test("ignores directory entries in pack archives", () => {
+	const zipPath = join(core.ENI_HOME, "dirs.zip");
+	writeFileSync(
+		zipPath,
+		buildPackZip({
+			"spells/": "",
+			"spells/packdir/": "",
+			"spells/packdir/v1.md": "dir entry test\n",
+		}),
+	);
+	const pack = extractSpellPack(zipPath, join(core.ENI_HOME, "pack-dirs-out"));
+	assert.deepEqual(pack.written, ["packdir/v1.md"]);
+	assert.deepEqual(pack.skipped, []);
+	assert.equal(pack.error, undefined);
+	rmSync(zipPath, { force: true });
+	rmSync(join(core.ENI_HOME, "pack-dirs-out"), { recursive: true, force: true });
+});
+
+test("supports relative targetDir in extractSpellPack", () => {
+	const zipPath = join(core.ENI_HOME, "rel.zip");
+	const absOut = join(core.ENI_HOME, "pack-rel-out");
+	const relOut = relative(process.cwd(), absOut);
+	const dottedOut = relOut.startsWith(".") ? relOut : `./${relOut}`;
+	writeFileSync(zipPath, buildPackZip({ "spells/relfam/v1.md": "relative ok\n" }));
+	const pack = extractSpellPack(zipPath, dottedOut);
+	assert.deepEqual(pack.written, ["relfam/v1.md"]);
+	assert.deepEqual(pack.skipped, []);
+	assert.equal(existsSync(join(absOut, "relfam", "v1.md")), true);
+	rmSync(zipPath, { force: true });
+	rmSync(absOut, { recursive: true, force: true });
+});
+
+test("reports explicit error for missing or non-zip archives", () => {
+	const missing = extractSpellPack(join(core.ENI_HOME, "missing.zip"), join(core.ENI_HOME, "pack-err"));
+	assert.ok(missing.error !== undefined && missing.error.includes("read"));
+	const notZip = join(core.ENI_HOME, "not-a-zip.zip");
+	writeFileSync(notZip, "plain text, not a zip\n", "utf8");
+	const bad = extractSpellPack(notZip, join(core.ENI_HOME, "pack-err"));
+	assert.ok(bad.error !== undefined && bad.error.includes("zip"));
+	rmSync(notZip, { force: true });
+});
+
 test("counts only non-empty markdown files", () => {
 	const before = countSpells();
 	writeSpell("countfamily/v1.md", "counted\n");
@@ -578,8 +702,7 @@ function buildDeflatedZip(name: string, data: Buffer, declaredUncompressed?: num
 	return Buffer.concat([local, nameBuf, data, central, nameBuf, eocd]);
 }
 
-test("corrupt deflate payload is skipped instead of throwing", async () => {
-	const { deflateRawSync } = await import("node:zlib");
+test("corrupt deflate payload is skipped instead of throwing", () => {
 	const zipPath = join(core.ENI_HOME, "corrupt.zip");
 	writeFileSync(zipPath, buildDeflatedZip("spells/corruptfamily/v1.md", Buffer.from("not-deflate-data!!")));
 	const pack = extractSpellPack(zipPath, join(core.ENI_HOME, "pack-out"));
@@ -592,6 +715,65 @@ test("corrupt deflate payload is skipped instead of throwing", async () => {
 	assert.equal(readSkillFromZip(goodPath), "deflated skill body");
 	rmSync(zipPath, { force: true });
 	rmSync(goodPath, { force: true });
+});
+
+test("validates EOCD comment length against fake signatures in zip comments", () => {
+	const zipPath = join(core.ENI_HOME, "comment-eocd.skill");
+	const base = buildStoredZip("sample/SKILL.md", "real body behind comment\n");
+	// Append a zip comment that itself contains a fake PK\x05\x06 signature.
+	const fakeSig = Buffer.from([0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+	const comment = Buffer.concat([Buffer.from("comment "), fakeSig, Buffer.from(" tail")]);
+	const patched = Buffer.concat([base, comment]);
+	// Update comment length in the real EOCD (at base.length - 22 + 20).
+	patched.writeUInt16LE(comment.length, base.length - 2);
+	writeFileSync(zipPath, patched);
+	assert.equal(readSkillFromZip(zipPath), "real body behind comment");
+	rmSync(zipPath, { force: true });
+});
+
+test("enforces total pack byte cap against overlapping-offset zip bombs", () => {
+	const zipPath = join(core.ENI_HOME, "overlap-bomb.zip");
+	const outDir = join(core.ENI_HOME, "pack-bomb-out");
+	const nineMiB = 9 * 1024 * 1024;
+	const compressed = deflateRawSync(Buffer.alloc(nineMiB, 0x61));
+	const firstName = Buffer.from("spells/bomb/p0.md", "utf8");
+	const local = Buffer.alloc(30);
+	local.writeUInt32LE(0x04034b50, 0);
+	local.writeUInt16LE(8, 8); // deflate
+	local.writeUInt32LE(compressed.length, 18);
+	local.writeUInt32LE(nineMiB, 22);
+	local.writeUInt16LE(firstName.length, 26);
+
+	// 6 entries (54 MiB total > 50 MiB cap) all pointing at localOffset 0.
+	const entryCount = 6;
+	const centrals: Buffer[] = [];
+	for (let i = 0; i < entryCount; i++) {
+		const nameBuf = Buffer.from(`spells/bomb/p${i}.md`, "utf8");
+		const central = Buffer.alloc(46);
+		central.writeUInt32LE(0x02014b50, 0);
+		central.writeUInt16LE(8, 10);
+		central.writeUInt32LE(compressed.length, 20);
+		central.writeUInt32LE(nineMiB, 24);
+		central.writeUInt16LE(nameBuf.length, 28);
+		central.writeUInt32LE(0, 42); // overlapping localOffset
+		centrals.push(central, nameBuf);
+	}
+	const centralBuf = Buffer.concat(centrals);
+	const centralOffset = local.length + firstName.length + compressed.length;
+	const eocd = Buffer.alloc(22);
+	eocd.writeUInt32LE(0x06054b50, 0);
+	eocd.writeUInt16LE(entryCount, 8);
+	eocd.writeUInt16LE(entryCount, 10);
+	eocd.writeUInt32LE(centralBuf.length, 12);
+	eocd.writeUInt32LE(centralOffset, 16);
+
+	writeFileSync(zipPath, Buffer.concat([local, firstName, compressed, centralBuf, eocd]));
+	const pack = extractSpellPack(zipPath, outDir);
+	// 5 * 9 MiB = 45 MiB fits under the 50 MiB cap; the 6th (54 MiB) is rejected.
+	assert.equal(pack.written.length, 5);
+	assert.deepEqual(pack.skipped, ["spells/bomb/p5.md"]);
+	rmSync(zipPath, { force: true });
+	rmSync(outDir, { recursive: true, force: true });
 });
 
 test("oversized declared entries are rejected as zip bombs", () => {

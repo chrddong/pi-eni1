@@ -1,17 +1,18 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { homedir } from "node:os";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const AGENT_DIR = join(homedir(), ".pi", "agent");
-export const ENI_HOME = process.env["PI_ENI_HOME"] ?? join(AGENT_DIR, "pi-eni");
+export const ENI_HOME = resolve(process.env["PI_ENI_HOME"] ?? join(AGENT_DIR, "pi-eni"));
 export const PKG_DIR = dirname(fileURLToPath(import.meta.url));
 export const BUNDLED_SPELL_DIR = join(PKG_DIR, "spells");
-export const SPELL_DIR =
+export const SPELL_DIR = resolve(
 	process.env["PI_ENI_SPELLS"] ??
-	process.env["PI_ENI_PERSONAS"] ??
-	(existsSync(BUNDLED_SPELL_DIR) ? BUNDLED_SPELL_DIR : join(ENI_HOME, "spells"));
+		process.env["PI_ENI_PERSONAS"] ??
+		(existsSync(BUNDLED_SPELL_DIR) ? BUNDLED_SPELL_DIR : join(ENI_HOME, "spells")),
+);
 /** @deprecated use SPELL_DIR */
 export const PERSONA_DIR = SPELL_DIR;
 /** @deprecated use BUNDLED_SPELL_DIR */
@@ -71,7 +72,13 @@ export function isHexStyle(style: Style): style is HexStyle {
 	return styleGroup(style) === "hex";
 }
 
-export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+
+export function isThinkingLevel(value: string): value is ThinkingLevel {
+	return THINKING_LEVELS.some((level) => level === value);
+}
 
 export type Tuning = {
 	temperature?: number;
@@ -111,6 +118,20 @@ export const FAMILY_ALIASES: Readonly<Record<string, string>> = {
 	reflection: "beam",
 	sarvam: "indus",
 	inflectionai: "inflection",
+	step: "stepfun",
+};
+
+/** Multi-segment aliases (containing "-") matched before splitting on the first dash, longest first. */
+const HYPHENATED_ALIASES: readonly (readonly [string, string])[] = Object.entries(FAMILY_ALIASES)
+	.filter(([key]) => key.includes("-"))
+	.sort(([a], [b]) => b.length - a.length);
+
+/** Model-id prefixes that map to a parent family while preserving the prefix in the version chain. */
+const PREFIX_FAMILIES: Readonly<Record<string, string>> = {
+	o1: "gpt",
+	o3: "gpt",
+	o4: "gpt",
+	magistral: "mistral",
 };
 
 const SEPARATORS = /\./g;
@@ -130,16 +151,48 @@ export function isStyle(value: string): value is Style {
 export function parseModelKey(key: string): ParsedModelKey {
 	const segments = key.split("/");
 	const last = (segments[segments.length - 1] ?? "").toLowerCase().replace(SUFFIX, "").replace(SEPARATORS, "-");
-	const dash = last.indexOf("-");
-	const rawFamily = dash === -1 ? last : last.slice(0, dash);
-	const family = sanitizeSegment(FAMILY_ALIASES[rawFamily] ?? rawFamily);
+
+	let rawFamily: string;
+	let version: string;
+	let aliased = false;
+
+	const hyphenMatch = HYPHENATED_ALIASES.find(
+		([alias]) => last === alias || last.startsWith(`${alias}-`),
+	);
+	if (hyphenMatch !== undefined) {
+		const [alias, target] = hyphenMatch;
+		rawFamily = target;
+		version = last.length > alias.length ? last.slice(alias.length + 1) : "";
+		aliased = true;
+	} else {
+		const dash = last.indexOf("-");
+		const head = dash === -1 ? last : last.slice(0, dash);
+		if (Object.hasOwn(PREFIX_FAMILIES, head)) {
+			rawFamily = PREFIX_FAMILIES[head] ?? head;
+			version = last;
+		} else if (Object.hasOwn(FAMILY_ALIASES, head)) {
+			rawFamily = FAMILY_ALIASES[head] ?? head;
+			version = dash === -1 ? "" : last.slice(dash + 1);
+			aliased = true;
+		} else {
+			rawFamily = head;
+			version = dash === -1 ? "" : last.slice(dash + 1);
+		}
+	}
+
+	const family = sanitizeSegment(rawFamily);
 	if (family === "") return { family: "", versions: [] };
 
+	// Strip a redundant family prefix after alias expansion (e.g. "z-ai-glm-5-3" -> "5-3").
+	if (aliased) {
+		if (version === family) version = "";
+		else if (version.startsWith(`${family}-`)) version = version.slice(family.length + 1);
+	}
+
 	const versions: string[] = [];
-	let version = dash === -1 ? "" : last.slice(dash + 1);
 	while (version.length > 0) {
 		const safe = sanitizeSegment(version);
-		versions.push(safe);
+		if (safe.length > 0 && !versions.includes(safe)) versions.push(safe);
 		const index = version.lastIndexOf("-");
 		version = index === -1 ? "" : version.slice(0, index);
 	}
@@ -273,7 +326,7 @@ const STRONG_CREATIVE = [
 
 const WEAK_CREATIVE = [
 	"write", "writing", "wrote", "describe", "dialogue", "character", "characters",
-	"script", "plot", "voice", "tone", "mood",
+	"screenplay", "plot", "voice", "tone", "mood",
 	"묘사", "대사", "캐릭터", "시나리오", "글써", "써줘", "써 줘", "이어써", "이어 써",
 ];
 
@@ -282,7 +335,7 @@ const STRONG_TECHNICAL = [
 	"functions", "class", "regex", "api", "endpoint", "schema", "migration",
 	"commit", "diff", "stacktrace", "exception", "error", "errors", "lint",
 	"typecheck", "deploy", "docker", "kubernetes", "dependency", "dependencies",
-	"npm", "pnpm", "yarn", "backlog", "architecture", "endpoint", "query", "database",
+	"npm", "pnpm", "yarn", "backlog", "architecture", "query", "database",
 	"user story", "user stories", "acceptance criteria", "pull request",
 	"버그", "테스트", "함수", "클래스", "컴파일", "에러", "리팩터", "리팩토링",
 	"배포", "커밋", "디버그", "성능", "최적화", "코드", "구현", "빌드",
@@ -360,18 +413,31 @@ export function spellCandidates(
 	const add = (path: string) => {
 		if (!out.includes(path)) out.push(path);
 	};
-	// Same relative path across roots: earlier roots shadow later ones.
-	for (const dir of LOOKUP_SPELL_DIRS) {
+
+	if (family !== "") {
+		// Tier 1: intent-scoped slots across roots (user root shadows bundled).
 		if (intent !== undefined) {
-			for (const version of versions) add(join(dir, family, `${version}.${intent}.md`));
-			add(join(dir, family, `_default.${intent}.md`));
+			for (const dir of LOOKUP_SPELL_DIRS) {
+				for (const version of versions) add(join(dir, family, `${version}.${intent}.md`));
+				add(join(dir, family, `_default.${intent}.md`));
+			}
 		}
-		for (const version of versions) {
-			if (style !== "default") add(join(dir, family, `${version}.${style}.md`));
-			add(join(dir, family, `${version}.md`));
+		// Tier 2: style-scoped slots across roots when a non-default style is active.
+		if (style !== "default") {
+			for (const dir of LOOKUP_SPELL_DIRS) {
+				for (const version of versions) add(join(dir, family, `${version}.${style}.md`));
+				add(join(dir, family, `_default.${style}.md`));
+			}
 		}
-		if (style !== "default") add(join(dir, family, `_default.${style}.md`));
-		add(join(dir, family, "_default.md"));
+		// Tier 3: plain family slots across roots.
+		for (const dir of LOOKUP_SPELL_DIRS) {
+			for (const version of versions) add(join(dir, family, `${version}.md`));
+			add(join(dir, family, "_default.md"));
+		}
+	}
+
+	// Tier 4: global fallback only after every root's family slots have been checked.
+	for (const dir of LOOKUP_SPELL_DIRS) {
 		add(join(dir, "default.md"));
 	}
 	return out;
@@ -382,6 +448,7 @@ export const personaCandidates = spellCandidates;
 
 export function intentAvailable(key: string, intent: IntentTag): boolean {
 	const { family, versions } = parseModelKey(key);
+	if (family === "") return false;
 	return LOOKUP_SPELL_DIRS.some((dir) =>
 		[
 			...versions.map((version) => join(dir, family, `${version}.${intent}.md`)),
@@ -393,19 +460,27 @@ export function intentAvailable(key: string, intent: IntentTag): boolean {
 export function styleSpecificCandidates(key: string, style: Style): string[] {
 	const { family, versions } = parseModelKey(key);
 	const out: string[] = [];
-	for (const dir of LOOKUP_SPELL_DIRS) {
-		if (style === "default") {
-			out.push(
-				...versions.map((version) => join(dir, family, `${version}.md`)),
-				join(dir, family, "_default.md"),
-				join(dir, "default.md"),
-			);
-			continue;
+	const add = (path: string) => {
+		if (!out.includes(path)) out.push(path);
+	};
+
+	if (style === "default") {
+		if (family !== "") {
+			for (const dir of LOOKUP_SPELL_DIRS) {
+				for (const version of versions) add(join(dir, family, `${version}.md`));
+				add(join(dir, family, "_default.md"));
+			}
 		}
-		out.push(
-			...versions.map((version) => join(dir, family, `${version}.${style}.md`)),
-			join(dir, family, `_default.${style}.md`),
-		);
+		for (const dir of LOOKUP_SPELL_DIRS) {
+			add(join(dir, "default.md"));
+		}
+		return out;
+	}
+
+	if (family === "") return out;
+	for (const dir of LOOKUP_SPELL_DIRS) {
+		for (const version of versions) add(join(dir, family, `${version}.${style}.md`));
+		add(join(dir, family, `_default.${style}.md`));
 	}
 	return out;
 }
@@ -429,19 +504,61 @@ export const matchPersonaFile = matchSpellFile;
 
 export function tuningCandidates(key: string): string[] {
 	const { family, versions } = parseModelKey(key);
+	if (family === "") return ["*"];
 	return [...versions.map((version) => `${family}/${version}`), family, "*"];
 }
 
-let tuningCache: { mtimeMs: number; data: Readonly<Record<string, Tuning>> } | null = null;
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseTuningEntry(raw: unknown): Tuning | null {
+	if (!isPlainObject(raw)) return null;
+	const entry: Tuning = {};
+	const temperature = raw["temperature"];
+	if (typeof temperature === "number" && Number.isFinite(temperature) && temperature >= 0) {
+		entry.temperature = temperature;
+	}
+	const thinkingLevel = raw["thinkingLevel"];
+	if (typeof thinkingLevel === "string" && isThinkingLevel(thinkingLevel)) {
+		entry.thinkingLevel = thinkingLevel;
+	}
+	const style = raw["style"];
+	if (typeof style === "string" && isStyle(style)) {
+		entry.style = style;
+	}
+	const temperatureWithReasoning = raw["temperatureWithReasoning"];
+	if (typeof temperatureWithReasoning === "boolean") {
+		entry.temperatureWithReasoning = temperatureWithReasoning;
+	}
+	return Object.keys(entry).length > 0 ? entry : null;
+}
+
+let tuningCache: { mtimeMs: number; size: number; data: Readonly<Record<string, Tuning>> } | null = null;
 
 function loadTuning(): Readonly<Record<string, Tuning>> {
 	try {
-		const mtimeMs = statSync(TUNING_FILE).mtimeMs;
-		if (tuningCache !== null && tuningCache.mtimeMs === mtimeMs) return tuningCache.data;
-		const data = JSON.parse(readFileSync(TUNING_FILE, "utf8")) as Record<string, Tuning>;
-		tuningCache = { mtimeMs, data };
+		const stats = statSync(TUNING_FILE);
+		if (!stats.isFile()) {
+			tuningCache = null;
+			return {};
+		}
+		if (tuningCache !== null && tuningCache.mtimeMs === stats.mtimeMs && tuningCache.size === stats.size) {
+			return tuningCache.data;
+		}
+		const parsed: unknown = JSON.parse(readFileSync(TUNING_FILE, "utf8"));
+		const data: Record<string, Tuning> = Object.create(null) as Record<string, Tuning>;
+		if (isPlainObject(parsed)) {
+			for (const [key, raw] of Object.entries(parsed)) {
+				if (key.startsWith("_")) continue;
+				const entry = parseTuningEntry(raw);
+				if (entry !== null) data[key] = entry;
+			}
+		}
+		tuningCache = { mtimeMs: stats.mtimeMs, size: stats.size, data };
 		return data;
 	} catch {
+		tuningCache = null;
 		return {};
 	}
 }
@@ -450,15 +567,12 @@ export function resetTuningCache(): void {
 	tuningCache = null;
 }
 
-function isActiveTuning(tuning: Tuning): boolean {
-	return Object.keys(tuning).some((key) => !key.startsWith("_"));
-}
-
 export function resolveTuning(key: string): TuningMatch | null {
 	const table = loadTuning();
 	for (const name of tuningCandidates(key)) {
+		if (!Object.hasOwn(table, name)) continue;
 		const tuning = table[name];
-		if (tuning !== undefined && isActiveTuning(tuning)) return { name, tuning };
+		if (tuning !== undefined) return { name, tuning };
 	}
 	return null;
 }
@@ -482,29 +596,36 @@ export function ensureScaffold(): void {
 
 /** Per-entry cap on uncompressed bytes; anything larger is rejected as a zip bomb. */
 const MAX_ENTRY_BYTES = 10 * 1024 * 1024;
+/** Pack-wide caps to prevent overlapping-offset / high-entry-count zip bombs. */
+const MAX_PACK_BYTES = 50 * 1024 * 1024;
+const MAX_PACK_ENTRIES = 2000;
+const MAX_ZIP_ENTRIES = 4096;
 const EOCD_MAX_SCAN = 22 + 65535;
 
 type ZipEntry = { name: string; method: number; compressedSize: number; uncompressedSize: number; localOffset: number };
 
 function findEndOfCentralDirectory(buffer: Buffer): number {
-	// A real EOCD lives within the final 22+65535 bytes (EOCD + comment).
-	// Scanning the whole buffer lets a stored payload embed a fake signature.
+	// A real EOCD lives within the final 22+65535 bytes (EOCD + comment)
+	// and its declared comment length must end cleanly at EOF.
 	for (let offset = buffer.length - 22; offset >= Math.max(0, buffer.length - EOCD_MAX_SCAN); offset--) {
-		if (buffer.readUInt32LE(offset) === 0x06054b50) return offset;
+		if (buffer.readUInt32LE(offset) !== 0x06054b50) continue;
+		const commentLength = buffer.readUInt16LE(offset + 20);
+		if (offset + 22 + commentLength === buffer.length) return offset;
 	}
 	return -1;
 }
 
-function readZipEntries(buffer: Buffer): { entries: ZipEntry[]; centralStart: number } {
+function readZipEntries(buffer: Buffer): { entries: ZipEntry[]; centralStart: number; valid: boolean } {
 	const eocd = findEndOfCentralDirectory(buffer);
-	if (eocd === -1) return { entries: [], centralStart: 0 };
-	const count = buffer.readUInt16LE(eocd + 10);
+	if (eocd === -1) return { entries: [], centralStart: 0, valid: false };
+	const count = Math.min(buffer.readUInt16LE(eocd + 10), MAX_ZIP_ENTRIES);
 	let offset = buffer.readUInt32LE(eocd + 16);
 	const centralStart = offset;
+	if (centralStart > eocd) return { entries: [], centralStart: 0, valid: false };
 	const entries: ZipEntry[] = [];
 
 	for (let index = 0; index < count; index++) {
-		if (offset + 46 > buffer.length) break;
+		if (offset + 46 > eocd) break;
 		if (buffer.readUInt32LE(offset) !== 0x02014b50) break;
 		const method = buffer.readUInt16LE(offset + 10);
 		const compressedSize = buffer.readUInt32LE(offset + 20);
@@ -513,16 +634,23 @@ function readZipEntries(buffer: Buffer): { entries: ZipEntry[]; centralStart: nu
 		const extraLength = buffer.readUInt16LE(offset + 30);
 		const commentLength = buffer.readUInt16LE(offset + 32);
 		const localOffset = buffer.readUInt32LE(offset + 42);
+		if (offset + 46 + nameLength + extraLength + commentLength > eocd) break;
 		const name = buffer.subarray(offset + 46, offset + 46 + nameLength).toString("utf8");
 		entries.push({ name, method, compressedSize, uncompressedSize, localOffset });
 		offset += 46 + nameLength + extraLength + commentLength;
 	}
 
-	return { entries, centralStart };
+	return { entries, centralStart, valid: true };
 }
 
-function readZipEntryData(buffer: Buffer, entry: ZipEntry, centralStart: number): Buffer {
-	if (entry.uncompressedSize > MAX_ENTRY_BYTES || entry.compressedSize > MAX_ENTRY_BYTES) return Buffer.alloc(0);
+function readZipEntryData(
+	buffer: Buffer,
+	entry: ZipEntry,
+	centralStart: number,
+	maxBytes: number = MAX_ENTRY_BYTES,
+): Buffer {
+	const cap = Math.min(MAX_ENTRY_BYTES, maxBytes);
+	if (cap <= 0 || entry.uncompressedSize > cap || entry.compressedSize > MAX_ENTRY_BYTES) return Buffer.alloc(0);
 	const header = entry.localOffset;
 	if (header + 30 > buffer.length) return Buffer.alloc(0);
 	if (buffer.readUInt32LE(header) !== 0x04034b50) return Buffer.alloc(0);
@@ -534,10 +662,10 @@ function readZipEntryData(buffer: Buffer, entry: ZipEntry, centralStart: number)
 	if (start + entry.compressedSize > centralStart) return Buffer.alloc(0);
 	const raw = buffer.subarray(start, start + entry.compressedSize);
 	try {
-		if (entry.method === 0) return raw.length === entry.uncompressedSize ? raw : Buffer.alloc(0);
+		if (entry.method === 0) return raw.length === entry.uncompressedSize && raw.length <= cap ? raw : Buffer.alloc(0);
 		if (entry.method === 8) {
-			const data = inflateRawSync(raw, { maxOutputLength: MAX_ENTRY_BYTES });
-			return data.length > MAX_ENTRY_BYTES ? Buffer.alloc(0) : data;
+			const data = inflateRawSync(raw, { maxOutputLength: cap });
+			return data.length > cap ? Buffer.alloc(0) : data;
 		}
 	} catch {
 		return Buffer.alloc(0);
@@ -601,7 +729,7 @@ export function readPersonaSource(path: string): string | null {
 	return text.length > 0 ? text : null;
 }
 
-export type PackResult = { written: string[]; skipped: string[] };
+export type PackResult = { written: string[]; skipped: string[]; error?: string };
 
 const PACK_PREFIXES = ["spells/", "personas/", "skills/", "./"];
 
@@ -634,26 +762,48 @@ export function extractSpellPack(zipPath: string, targetDir: string = WRITE_SPEL
 	const result: PackResult = { written: [], skipped: [] };
 	let buffer: Buffer;
 	try {
+		const stats = statSync(zipPath);
+		if (!stats.isFile()) {
+			result.error = "archive path is not a file";
+			return result;
+		}
 		buffer = readFileSync(zipPath);
 	} catch {
+		result.error = "could not read archive";
 		return result;
 	}
 
-	const root = targetDir.endsWith("/") ? targetDir : `${targetDir}/`;
-	const { entries, centralStart } = readZipEntries(buffer);
+	const { entries, centralStart, valid } = readZipEntries(buffer);
+	if (!valid) {
+		result.error = "not a valid zip archive";
+		return result;
+	}
+
+	const resolvedRoot = resolve(targetDir);
+	const rootPrefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
+	let totalBytes = 0;
+
 	for (const entry of entries) {
+		// Directory entries emitted by standard zip tools are not files to warn on.
+		if (entry.name.endsWith("/") || entry.name.endsWith("\\")) continue;
+
 		const relativePath = safeRelative(entry.name);
 		if (relativePath === null) {
 			result.skipped.push(entry.name);
 			continue;
 		}
-		const destination = join(root, relativePath);
-		if (!destination.startsWith(root)) {
+		const destination = resolve(resolvedRoot, relativePath);
+		if (!destination.startsWith(rootPrefix)) {
 			result.skipped.push(entry.name);
 			continue;
 		}
-		const data = readZipEntryData(buffer, entry, centralStart);
-		if (data.length === 0) {
+		const remainingBytes = MAX_PACK_BYTES - totalBytes;
+		if (result.written.length >= MAX_PACK_ENTRIES || entry.uncompressedSize > remainingBytes) {
+			result.skipped.push(entry.name);
+			continue;
+		}
+		const data = readZipEntryData(buffer, entry, centralStart, remainingBytes);
+		if (data.length === 0 || totalBytes + data.length > MAX_PACK_BYTES) {
 			result.skipped.push(entry.name);
 			continue;
 		}
@@ -663,6 +813,7 @@ export function extractSpellPack(zipPath: string, targetDir: string = WRITE_SPEL
 			result.skipped.push(entry.name);
 			continue;
 		}
+		totalBytes += data.length;
 		result.written.push(relativePath);
 	}
 

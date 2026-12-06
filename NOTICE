@@ -6,7 +6,7 @@ Bundled spell text in `spells/` is derived from:
 **X:** [@Ubannoblesse](https://x.com/Ubannoblesse)
 
 That upstream material is released under the GNU Affero General Public License v3.0.
-See upstream `LICENSE` and `NOTICE`.
+See [LICENSE-AGPL-3.0](LICENSE-AGPL-3.0) and upstream `NOTICE`.
 
 As required by AGPL-3.0 section 7(b) and the upstream NOTICE, the following
 attribution must be preserved in any copy, fork, mirror, or redistribution of

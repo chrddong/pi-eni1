@@ -17,6 +17,7 @@
     "core.ts",
     "README.md",
     "LICENSE",
+    "LICENSE-AGPL-3.0",
     "NOTICE",
     "MAPPING.md",
     "templates",
@@ -38,6 +39,7 @@
     "@earendil-works/pi-coding-agent": "^1.8.0",
     "@earendil-works/pi-tui": "^1.8.0",
     "@types/node": "^22.10.0",
+    "jiti": "^2.7.0",
     "typescript": "^5.7.0"
   }
 }

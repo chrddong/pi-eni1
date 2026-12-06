@@ -112,7 +112,8 @@ Additional families beyond the original mapped set:
 `mercury`, `mirothinker`, `palmyra`, `perceptron`, `inflection`, `ember`, `tutor`.
 
 Non-goals (intentionally not imported as spells):
-- `README.md` files, leaked vendor **system prompts**, non-ENI jailbreaks (Loki, Wombo, Chain of Draft, …), images, and curriculum worksheets under `ENI-Tutor/` other than the project-instructions spell.
+- `README.md` files, leaked vendor **system prompts**, images, and curriculum worksheets under `ENI-Tutor/` other than the project-instructions spell.
+- Non-ENI jailbreaks (Loki, Wombo, Chain of Draft, …) are not mapped into default ENI slots; they are imported separately under explicit hex style suffixes (see [Hex styles](#hex-styles-non-eni-jailbreaks) below).
 
 
 ## Notes
@@ -172,6 +173,8 @@ Not injected by the router. Operator notes distilled from upstream READMEs:
 | `push-prompts.md` | regen vs push, universal push lines |
 | `ask-user-template.md` | Ask_user / Q&A parameter split |
 | `kimi-chat-settings.md` | Kimi K3.1 Pro Chat Settings vs API |
+| `kimi-tokens.md` | Kimi K3 special token reference card |
+| `muse-tokens.md` | Muse Glimmer / Spark special token reference card |
 | `gemini-webapp-notes.md` | GEM retirement, Notebook/API, failure taxonomy |
 
 
