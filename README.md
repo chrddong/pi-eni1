@@ -277,6 +277,7 @@ disabled, so light and dark themes stay coherent.
 npm install
 npm test        # 87 core/root assertions + pin and auto routing integration runs
 npm run check   # tsc --noEmit, strict
+npm run check:omo-senpi   # senpi still provides the API index.ts uses on omo
 ```
 
 Tests set `PI_ENI_HOME` to a temp directory before importing, so they never touch
@@ -284,6 +285,16 @@ your real spell data. `tests/roots.test.mjs` uses a separate bundled root to
 verify that imports land in the user tree and shadow bundled defaults. The
 integration tests load `index.ts` through jiti, the same loader pi uses, so the
 `.js` → `.ts` import mapping behaves identically.
+
+omo is checked against senpi itself, the engine it runs on, when an installed
+copy is found (omo ships one; `SENPI_DIR` picks another) on Node 24+.
+`tests/omo.senpi.integration.mjs` loads `index.ts` with senpi's extension loader,
+so imports resolve to senpi's bundled pi-tui, and dispatches every event and
+command through senpi's `ExtensionRunner`, including the TUI picker rendered on
+senpi's components. `npm run check:omo-senpi` type-checks
+`scripts/omo-host-contract.ts`, the slice of senpi's API that the omo path of
+`index.ts` relies on, against senpi's own declarations. Both skip when senpi is
+unavailable (CI); `OMO_REQUIRE_SENPI=1` makes them fail instead.
 
 ## Architecture
 
@@ -295,6 +306,9 @@ integration tests load `index.ts` through jiti, the same loader pi uses, so the
 | `tests/roots.test.mjs` | verifies user-tree shadowing and that imports never touch the bundled tree |
 | `tests/pin.integration.mjs` | drives the real extension with a mocked pi API to check pin apply/release |
 | `tests/auto.integration.mjs` | checks auto mode routing across families and intents |
+| `tests/omo.integration.mjs` | drives omo's event shape (no `sections`, `trigger`) with a mocked API |
+| `tests/omo.senpi.integration.mjs` | runs `index.ts` on senpi's real loader and `ExtensionRunner` |
+| `scripts/omo-host-contract.ts` | the senpi API slice `index.ts` relies on, checked by `npm run check:omo-senpi` |
 
 `core.ts` never imports pi, which keeps it testable with plain Node and free of
 harness coupling.

@@ -29,8 +29,9 @@
     ]
   },
   "scripts": {
-    "test": "node --experimental-strip-types tests/core.test.ts && node --experimental-strip-types tests/roots.test.mjs && node --experimental-strip-types tests/pin.integration.mjs && node --experimental-strip-types tests/auto.integration.mjs && node --experimental-strip-types tests/omo.integration.mjs",
-    "check": "tsc --noEmit"
+    "test": "node --experimental-strip-types tests/core.test.ts && node --experimental-strip-types tests/roots.test.mjs && node --experimental-strip-types tests/pin.integration.mjs && node --experimental-strip-types tests/auto.integration.mjs && node --experimental-strip-types tests/omo.integration.mjs && node --experimental-strip-types tests/omo.senpi.integration.mjs",
+    "check": "tsc --noEmit",
+    "check:omo-senpi": "node scripts/check-omo-senpi.mjs"
   },
   "engines": {
     "node": ">=22.19.0"
