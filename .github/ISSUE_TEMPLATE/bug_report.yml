@@ -1,0 +1,47 @@
+name: Bug report
+description: Report broken spell routing, tuning pins, imports, or host compatibility issues.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Briefly describe the unexpected behavior and what you expected instead.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host runtime
+      options:
+        - pi
+        - omo
+        - Both / standalone test
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Node.js version, pi/omo version, and pi-eni version.
+      placeholder: "macOS 15 / Node 22.19.0 / pi 1.8.x / pi-eni 0.1.9"
+    validations:
+      required: true
+
+  - type: input
+    id: model_id
+    attributes:
+      label: Active model ID (if relevant)
+      placeholder: "relay/vendor/claude-opus-4.6"
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce & logs
+      description: Include commands run (e.g. `/eni status`) or relevant lines from `PI_ENI_DEBUG=1` (strip any API keys or personal paths).
+      render: text
+    validations:
+      required: true

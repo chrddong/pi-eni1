@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/minpeter/pi-eni/security/advisories/new
+    about: Report zip/path traversal or other security bugs privately via GitHub Security Advisories.

@@ -1,0 +1,29 @@
+name: Model family or relay ID mapping request
+description: Request normalization or spell slot mapping for a new model family or relay naming pattern.
+title: "mapping: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: model_ids
+    attributes:
+      label: Raw model ID(s) seen from provider or relay
+      description: List the exact model IDs (one per line) as exposed in pi or omo.
+      placeholder: |
+        relay/vendor/model-x-2.5-pro
+        provider/model-x-2.5:free
+    validations:
+      required: true
+
+  - type: input
+    id: expected_slot
+    attributes:
+      label: Expected family & version chain
+      placeholder: "family: example -> version chain: 2-5-pro, 2-5, 2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional context
+      description: Optional notes on default tuning parameters, alias rules, or upstream spell source.

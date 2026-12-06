@@ -2,7 +2,12 @@
 
 ![pi-eni](https://raw.githubusercontent.com/minpeter/pi-eni/main/docs/banner.png)
 
-Model-aware spell router for [pi](https://pi.dev).
+[![npm version](https://img.shields.io/npm/v/pi-eni?style=flat-square&color=141B1E)](https://www.npmjs.com/package/pi-eni)
+[![CI](https://github.com/minpeter/pi-eni/actions/workflows/test.yml/badge.svg)](https://github.com/minpeter/pi-eni/actions/workflows/test.yml)
+[![Node.js](https://img.shields.io/node/v/pi-eni?style=flat-square&color=505C61)](https://nodejs.org/)
+[![License: MIT & AGPL-3.0](https://img.shields.io/badge/license-MIT%20%26%20AGPL--3.0-505C61?style=flat-square)](https://github.com/minpeter/pi-eni#license)
+
+Model-aware spell router for [pi](https://pi.dev) and omo.
 
 Injects a spell into the system prompt based on the active model, picks the
 right variant for that model version, and can pin request parameters per model
@@ -20,13 +25,13 @@ with no download step. Override or extend that tree locally whenever you want.
 Requires Node.js `>=22.19.0` (Linux, macOS, and Windows).
 
 ```bash
-pi install git:github.com/minpeter/pi-eni
+pi install npm:pi-eni
 ```
 
-or from npm:
+or directly from GitHub:
 
 ```bash
-pi install npm:pi-eni
+pi install git:github.com/minpeter/pi-eni
 ```
 
 It also loads in omo, which ships an older pi extension API (no
@@ -44,6 +49,22 @@ Local development:
 ```bash
 git clone https://github.com/minpeter/pi-eni
 pi install ./pi-eni
+```
+
+### Quick start
+
+Once loaded, switch modes or styles right from the prompt:
+
+```text
+/eni             # interactive picker: on, off, auto, status
+/eni auto        # inject creative spells automatically; use a technical spell on coding turns when available
+/eni-style       # pick a style variant available for the active model
+```
+
+The live status bar mirrors the active model, resolved spell, and request pins:
+
+```text
+🔓 ▐ ENI ▌ claude/opus-4-6 · 📄 default · claude/opus-4-6.md   temp:0.1 think:low
 ```
 
 ## Why
