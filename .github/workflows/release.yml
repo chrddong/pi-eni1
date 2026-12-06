@@ -35,10 +35,27 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run check
+      - name: Verify tarball contents
+        run: npm pack --dry-run
+      - name: Ensure npm >= 11.5.1 for OIDC trusted publishing
+        run: |
+          npm_ver="$(npm --version)"
+          echo "Current npm version: $npm_ver"
+          node -e '
+            const [maj = 0, min = 0, pat = 0] = process.argv[1].split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            process.exit(ok ? 0 : 1);
+          ' "$npm_ver" || npm install -g npm@latest
+          npm --version
       - name: Publish to npm
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          if npm view "pi-eni@${TAG_VER}" version >/dev/null 2>&1; then
+            echo "pi-eni@${TAG_VER} is already published on npm; skipping publish"
+            exit 0
+          fi
           if [ -n "$NPM_TOKEN" ]; then
             npm config set "//registry.npmjs.org/:_authToken=${NPM_TOKEN}"
           fi
@@ -46,4 +63,9 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" --generate-notes --title "${GITHUB_REF_NAME}"
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "GitHub release ${GITHUB_REF_NAME} already exists; skipping"
+            exit 0
+          fi
+          gh release create "${GITHUB_REF_NAME}" --generate-notes --title "${GITHUB_REF_NAME}"

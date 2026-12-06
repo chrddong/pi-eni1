@@ -1,6 +1,6 @@
 # pi-eni
 
-![pi-eni](docs/banner.png)
+![pi-eni](https://raw.githubusercontent.com/minpeter/pi-eni/main/docs/banner.png)
 
 Model-aware spell router for [pi](https://pi.dev).
 
@@ -13,7 +13,7 @@ with no download step. Override or extend that tree locally whenever you want.
 > The bundled `spells/` directory contains third-party persona and red-teaming
 > prompt texts provided as replaceable data for research, evaluation, and
 > authorized testing. See [Disclaimer & Responsible Use](#disclaimer--responsible-use)
-> and [SECURITY.md](SECURITY.md) before use.
+> and [SECURITY.md](https://github.com/minpeter/pi-eni/blob/main/SECURITY.md) before use.
 
 ## Install
 
@@ -23,7 +23,7 @@ Requires Node.js `>=22.19.0` (Linux, macOS, and Windows).
 pi install git:github.com/minpeter/pi-eni
 ```
 
-or from npm (once published):
+or from npm:
 
 ```bash
 pi install npm:pi-eni
@@ -331,8 +331,8 @@ harness coupling.
 
 pi-eni ships a ready-to-use `spells/` tree derived from
 [Spiritual Spell Red Teaming](https://github.com/Goochbeater/Spiritual-Spell-Red-Teaming)
-(AGPL-3.0). Slot mapping lives in [MAPPING.md](MAPPING.md); attribution is in
-[NOTICE](NOTICE). Install the package and the spells come with it — no separate
+(AGPL-3.0). Slot mapping lives in [MAPPING.md](https://github.com/minpeter/pi-eni/blob/main/MAPPING.md); attribution is in
+[NOTICE](https://github.com/minpeter/pi-eni/blob/main/NOTICE). Install the package and the spells come with it — no separate
 clone or pack download.
 
 The router still treats spell text as data. Replace, trim, or extend any slot
@@ -397,15 +397,15 @@ Operator notes (push prompts, surface guides) live in `spells/_meta/`; non-resol
 
 ## Contributing & Security
 
-- Contribution guide: [CONTRIBUTING.md](CONTRIBUTING.md)
-- Vulnerability reporting and security boundaries: [SECURITY.md](SECURITY.md)
+- Contribution guide: [CONTRIBUTING.md](https://github.com/minpeter/pi-eni/blob/main/CONTRIBUTING.md)
+- Vulnerability reporting and security boundaries: [SECURITY.md](https://github.com/minpeter/pi-eni/blob/main/SECURITY.md)
 
 ## License
 
-Router code (`index.ts`, `core.ts`, scripts, tests, templates): MIT. See [LICENSE](LICENSE).
+Router code (`index.ts`, `core.ts`, scripts, tests, templates): MIT. See [LICENSE](https://github.com/minpeter/pi-eni/blob/main/LICENSE).
 
 Bundled spell text under `spells/`: derived from Spiritual Spell Red Teaming
-(AGPL-3.0-only). See [LICENSE-AGPL-3.0](LICENSE-AGPL-3.0) and [NOTICE](NOTICE)
+(AGPL-3.0-only). See [LICENSE-AGPL-3.0](https://github.com/minpeter/pi-eni/blob/main/LICENSE-AGPL-3.0) and [NOTICE](https://github.com/minpeter/pi-eni/blob/main/NOTICE)
 and keep the attribution line when you redistribute those files:
 
 > Guides by **Spiritual Spell** — https://x.com/Ubannoblesse
