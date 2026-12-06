@@ -23,4 +23,10 @@ In-scope security boundaries for `pi-eni`:
 
 ## Out of Scope
 
-- Model responses, refusal behavior, or provider Terms of Service compliance resulting from bundled or user-supplied spell text. Users are solely responsible for the prompts they inject and the providers they configure.
+- Model responses, refusal behavior, jailbreak effectiveness, or provider Terms of Service compliance resulting from bundled or user-supplied spell text.
+
+## Responsible Use & Disclaimer
+
+- `pi-eni` is a model-aware system-prompt routing tool. Bundled files under `spells/` are redistributed third-party research/red-teaming prompt texts (AGPL-3.0-only) treated strictly as replaceable data by the router.
+- Users are solely responsible for any prompts they inject, any generated outputs, compliance with applicable laws, and compliance with the Terms of Service and Acceptable Use Policies of any AI provider or relay they configure.
+- This software and its bundled data are provided **"AS IS"** without warranty of any kind. Maintainers do not endorse misuse, illegal activity, or unauthorized circumvention of safety controls, and assume no liability for actions taken by users or downstream model outputs.

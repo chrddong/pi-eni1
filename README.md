@@ -9,6 +9,12 @@ right variant for that model version, and can pin request parameters per model
 family. Ships a mapped spell tree under `spells/` so a fresh install works
 with no download step. Override or extend that tree locally whenever you want.
 
+> [!IMPORTANT]
+> The bundled `spells/` directory contains third-party persona and red-teaming
+> prompt texts provided as replaceable data for research, evaluation, and
+> authorized testing. See [Disclaimer & Responsible Use](#disclaimer--responsible-use)
+> and [SECURITY.md](SECURITY.md) before use.
+
 ## Install
 
 Requires Node.js `>=22.19.0` (Linux, macOS, and Windows).
@@ -381,10 +387,13 @@ hostile archive is reported instead of crashing the command.
 If a broken install somehow finds no spells at all, pi-eni says so once at
 startup and names the directory it searched.
 
-Behaviour of the injected text is your responsibility, along with the terms of
-service of whichever provider you point it at.
-
 Operator notes (push prompts, surface guides) live in `spells/_meta/`; non-resolving upstream extras are under `spells/_meta/archive/` and are not injected.
+
+## Disclaimer & Responsible Use
+
+- **Neutral router & replaceable data:** `pi-eni` is a model-aware system-prompt router. The bundled prompt texts under `spells/` are redistributed from an upstream red-teaming/persona archive (`Spiritual-Spell-Red-Teaming`, AGPL-3.0-only) for research, evaluation, and authorized personal/creative use, and can be replaced or removed at any time via `PI_ENI_SPELLS` or `$PI_ENI_HOME/spells`.
+- **User responsibility:** You are solely responsible for the prompts you choose to inject, the outputs generated, compliance with all applicable laws, and adherence to the Terms of Service and Acceptable Use Policies of every AI provider, model, or relay you connect to.
+- **No endorsement or warranty:** This project is provided **"AS IS"** without warranty of any kind. The maintainers do not endorse unlawful activity, harm, or unauthorized circumvention of third-party service controls, and accept no liability for misuse or downstream model behavior.
 
 ## Contributing & Security
 
