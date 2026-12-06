@@ -11,6 +11,18 @@
     "router"
   ],
   "license": "MIT AND AGPL-3.0",
+  "author": "minpeter <https://github.com/minpeter>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/minpeter/pi-eni.git"
+  },
+  "homepage": "https://github.com/minpeter/pi-eni#readme",
+  "bugs": {
+    "url": "https://github.com/minpeter/pi-eni/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "files": [
     "index.ts",
@@ -42,5 +54,8 @@
     "@types/node": "^22.10.0",
     "jiti": "^2.7.0",
     "typescript": "^5.7.0"
+  },
+  "overrides": {
+    "minimatch": "^11.0.10"
   }
 }
